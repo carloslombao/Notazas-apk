@@ -36,6 +36,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Assignment
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
@@ -353,7 +355,11 @@ fun NotasAlumnoScreen(
                         ficheiro = if (detalle?.pdfExame?.containsKey(col.id) == true) FichaInfo(Icons.Filled.Description, "PDF") else null,
                         etiquetaAbrir = "Ver o PDF do exame",
                         onAbrir = { abrirExame(col, nomeMateria) },
-                        onEditar = { edicion = EdicionNota(asignacionId, col.id, col.nome, alumnoId, esRecuperacion = false) },
+                        onEditar = {
+                            // Con recuperación, o teclado edita a nota ORIXINAL: o título dióselo.
+                            val titulo = if (fila.recuperacions.containsKey(col.id.toString())) "${col.nome} (orixinal)" else col.nome
+                            edicion = EdicionNota(asignacionId, col.id, titulo, alumnoId, esRecuperacion = false)
+                        },
                         onEditarRecuperacion = { op ->
                             edicion = EdicionNota(asignacionId, op.columna_id, "${op.nome} (${col.nome})", alumnoId, esRecuperacion = true, exameId = col.id)
                         },
@@ -738,7 +744,7 @@ private fun LiñaMedia(etiqueta: String, pct: Double?, media: Double?, cor: Colo
 }
 
 @Composable
-private fun CaixaNota(valor: Double?, onClick: (() -> Unit)?) {
+private fun CaixaNota(valor: Double?, onClick: (() -> Unit)?, marca: String? = null) {
     val cor by animateColorAsState(corNota(valor, MaterialTheme.colorScheme), label = "corCaixaNota")
     Column(
         Modifier
@@ -750,7 +756,7 @@ private fun CaixaNota(valor: Double?, onClick: (() -> Unit)?) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(formatNota(valor), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = cor)
-        Text("/ 10", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(marca ?: "/ 10", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -778,12 +784,26 @@ private fun TarxetaColumna(
 ) {
     val info = fila.recuperacions[columna.id.toString()]?.takeIf { columna.tipo == "exame" }
     val gardado = estado.ultimoGardado == Triple(asignacionId, columna.id, fila.alumno_id)
+    // Iconas distintas: exame = folla de proba (portapapeis), traballo = caderno, destrezas = estrela.
     val (corIcona, icona) = when (columna.tipo) {
-        "exame" -> ExameAzul to Icons.Filled.Edit
-        "traballo" -> TraballoMorado to Icons.Filled.Edit
+        "exame" -> ExameAzul to Icons.AutoMirrored.Filled.Assignment
+        "traballo" -> TraballoMorado to Icons.AutoMirrored.Filled.MenuBook
         else -> ActitudeAmbar to Icons.Filled.Star
     }
-    val subtitulo = formatData(columna.data).orEmpty()
+    val etiquetaTipo = when (columna.tipo) {
+        "exame" -> "Exame"
+        "traballo" -> "Traballo"
+        else -> "Destrezas"
+    }
+    val subtitulo = listOfNotNull(etiquetaTipo, formatData(columna.data)).joinToString(" · ")
+    // A caixa amosa a nota EFECTIVA (a que conta: ten en conta a recuperación elixida), non a orixinal.
+    // Tocala edita a nota ORIXINAL do exame (a da recuperación edítase co seu propio botón).
+    val valorMostrado = fila.notas[columna.id.toString()]
+    val marcaCriterio = when (info?.criterio) {
+        "recuperacion" -> "recuperación"
+        "media" -> "media"
+        else -> null
+    }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -828,7 +848,7 @@ private fun TarxetaColumna(
                         }
                     }
                     Spacer(Modifier.width(8.dp))
-                    CaixaNota(valorEditable(fila, columna), onEditar)
+                    CaixaNota(valorMostrado, onEditar, marcaCriterio)
                 }
 
                 if (info != null) {
@@ -858,8 +878,11 @@ private fun CriterioRecuperacion(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Criterio de cualificación", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Criterio de cualificación", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f)
+            )
             Text(
                 "Nota efectiva: ${formatNota(valorEfectivo)} / 10",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),

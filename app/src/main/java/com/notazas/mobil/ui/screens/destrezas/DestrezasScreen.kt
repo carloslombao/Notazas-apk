@@ -11,6 +11,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -64,6 +66,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,7 +76,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -470,7 +475,13 @@ internal fun FollaDestrezasSheet(
     ModalBottomSheet(
         onDismissRequest = onPechar,
         sheetState = estadoSheet,
-        containerColor = scheme.surface
+        containerColor = scheme.surface,
+        // Sen arrastre do panel enteiro: antes calquera deslizamento cara abaixo, por leve que fose
+        // (tamén desde a lista de palabras), pechaba o panel e se perdían as cela marcadas. Agora só se
+        // pecha tirando cara abaixo desde a zona do alto (ZonaArrastrePechar), co botón Atrás ou
+        // tocando fora.
+        sheetGesturesEnabled = false,
+        dragHandle = { ZonaArrastrePechar(onPechar) }
     ) {
         Column(Modifier.fillMaxWidth().imePadding()) {
             Column(Modifier.padding(horizontal = 20.dp)) {
@@ -560,6 +571,40 @@ internal fun FollaDestrezasSheet(
                 }
             }
         }
+    }
+}
+
+/**
+ * Zona do alto do panel de avaliación: tirando cara abaixo desde aquí (máis de ~56 dp) péchase o
+ * panel. Fora desta zona non hai ningún arrastre que o peche, para non perder as cela marcadas.
+ */
+@Composable
+private fun ZonaArrastrePechar(onPechar: () -> Unit) {
+    val limiar = with(LocalDensity.current) { 56.dp.toPx() }
+    var arrastrado by remember { mutableFloatStateOf(0f) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .semantics { contentDescription = "Tira cara abaixo para pechar" }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { arrastrado = 0f },
+                    onDragEnd = { arrastrado = 0f },
+                    onDragCancel = { arrastrado = 0f },
+                    onVerticalDrag = { cambio, dy ->
+                        cambio.consume()
+                        arrastrado += dy
+                        if (arrastrado > limiar) {
+                            arrastrado = 0f
+                            onPechar()
+                        }
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        BottomSheetDefaults.DragHandle()
     }
 }
 

@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -97,6 +98,7 @@ import coil.compose.AsyncImage
 import com.notazas.mobil.datos.modelos.FilaAlumnoGradebook
 import com.notazas.mobil.datos.rede.ApiClient
 import com.notazas.mobil.ui.componentes.SelectorAsignacion
+import com.notazas.mobil.ui.componentes.VisorImaxe
 import com.notazas.mobil.ui.theme.FormaPill
 import java.text.Normalizer
 import java.time.Instant
@@ -540,6 +542,9 @@ private fun PasoResultado(
 ) {
     val scheme = MaterialTheme.colorScheme
     var mostrarLidas by rememberSaveable { mutableStateOf(false) }
+    // Foto ampliada a pantalla completa (para ler ben o nome do alumno antes de asignala).
+    var fotoAmpliada by remember { mutableStateOf<String?>(null) }
+    fotoAmpliada?.let { url -> VisorImaxe(url = url, onPechar = { fotoAmpliada = null }) }
 
     val semQr = estado.resultados.filter { !it.qrAtopado }
     val lidasPorQr = estado.resultados.filter { it.qrAtopado }
@@ -584,7 +589,11 @@ private fun PasoResultado(
             }
 
             items(semQr, key = { it.clave }) { resultado ->
-                FilaSenQr(resultado = resultado, animar = animar, onAsignar = { onAsignar(resultado) })
+                FilaSenQr(
+                    resultado = resultado, animar = animar,
+                    onAsignar = { onAsignar(resultado) },
+                    onAmpliar = { urlFoto(resultado)?.let { fotoAmpliada = it } }
+                )
             }
 
             if (lidasPorQr.isNotEmpty()) {
@@ -621,7 +630,7 @@ private fun PasoResultado(
                                 .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            MiniaturaServidor(resultado, 40.dp)
+                            MiniaturaServidor(resultado, 40.dp, onClick = { urlFoto(resultado)?.let { fotoAmpliada = it } })
                             Spacer(Modifier.width(12.dp))
                             Text(resultado.nomeAlumno ?: "", style = MaterialTheme.typography.bodyMedium)
                         }
@@ -641,7 +650,7 @@ private fun PasoResultado(
 }
 
 @Composable
-private fun FilaSenQr(resultado: ResultadoFoto, animar: Boolean, onAsignar: () -> Unit) {
+private fun FilaSenQr(resultado: ResultadoFoto, animar: Boolean, onAsignar: () -> Unit, onAmpliar: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val asignada = resultado.alumnoId != null
     val fondo by animateColorAsState(
@@ -657,7 +666,7 @@ private fun FilaSenQr(resultado: ResultadoFoto, animar: Boolean, onAsignar: () -
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MiniaturaServidor(resultado, 72.dp)
+        MiniaturaServidor(resultado, 72.dp, onClick = onAmpliar)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (asignada) {
@@ -688,21 +697,26 @@ private fun FilaSenQr(resultado: ResultadoFoto, animar: Boolean, onAsignar: () -
     }
 }
 
-@Composable
-private fun MiniaturaServidor(resultado: ResultadoFoto, tamano: Dp) {
-    val url = if (resultado.pendenteId != null) {
+/** URL da foto no servidor: a pendente (sen QR) ou a xa asignada. */
+private fun urlFoto(resultado: ResultadoFoto): String? =
+    if (resultado.pendenteId != null) {
         ApiClient.urlImaxePendente(resultado.pendenteId)
     } else {
         resultado.ficheiroId?.let { ApiClient.urlImaxeFicheiro(it) }
     }
+
+/** Miniatura dunha foto subida. Con `onClick`, tocala amplíaa a pantalla completa. */
+@Composable
+private fun MiniaturaServidor(resultado: ResultadoFoto, tamano: Dp, onClick: (() -> Unit)? = null) {
     AsyncImage(
-        model = url,
-        contentDescription = null,
+        model = urlFoto(resultado),
+        contentDescription = if (onClick != null) "Toca para ampliar a foto" else null,
         contentScale = ContentScale.Crop,
         modifier = Modifier
             .size(tamano)
             .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
+            .then(if (onClick != null) Modifier.clickable(onClickLabel = "Ampliar a foto", role = Role.Button, onClick = onClick) else Modifier)
     )
 }
 
@@ -840,6 +854,10 @@ private fun AsignarAlumnoSheet(
     val scheme = MaterialTheme.colorScheme
     val estadoSheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var busca by rememberSaveable { mutableStateOf("") }
+    // Foto ampliada a pantalla completa para ler ben o nome do alumno.
+    var ampliada by remember { mutableStateOf(false) }
+    val urlPendente = resultado.pendenteId?.let { ApiClient.urlImaxePendente(it) }
+    if (ampliada) VisorImaxe(url = urlPendente, onPechar = { ampliada = false })
     val filtrados = remember(busca, alumnos) {
         val q = normalizar(busca)
         if (q.isBlank()) alumnos else alumnos.filter { normalizar(it.nome_completo).contains(q) }
@@ -860,16 +878,35 @@ private fun AsignarAlumnoSheet(
         ) {
             Text("Asignar foto a un alumno", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
 
-            AsyncImage(
-                model = resultado.pendenteId?.let { ApiClient.urlImaxePendente(it) },
-                contentDescription = "Foto sen QR recoñecido",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
+            // Tocar a foto amplíaa a pantalla completa (zoom) para ler ben o nome do alumno.
+            Box(
+                Modifier
                     .fillMaxWidth()
                     .height(180.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(scheme.surfaceContainer)
-            )
+                    .clickable(onClickLabel = "Ampliar a foto", role = Role.Button) { ampliada = true }
+            ) {
+                AsyncImage(
+                    model = urlPendente,
+                    contentDescription = "Foto sen QR recoñecido. Toca para ampliar",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Row(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .clip(FormaPill)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.ZoomIn, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Ampliar", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                }
+            }
 
             OutlinedTextField(
                 value = busca,

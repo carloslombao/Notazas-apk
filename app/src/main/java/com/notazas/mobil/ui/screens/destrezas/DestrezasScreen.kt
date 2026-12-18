@@ -578,6 +578,7 @@ internal fun FollaDestrezasSheet(
  * Zona do alto do panel de avaliación: tirando cara abaixo desde aquí (máis de ~56 dp) péchase o
  * panel. Fora desta zona non hai ningún arrastre que o peche, para non perder as cela marcadas.
  */
+@OptIn(ExperimentalMaterial3Api::class) // BottomSheetDefaults.DragHandle() é experimental
 @Composable
 private fun ZonaArrastrePechar(onPechar: () -> Unit) {
     val limiar = with(LocalDensity.current) { 56.dp.toPx() }

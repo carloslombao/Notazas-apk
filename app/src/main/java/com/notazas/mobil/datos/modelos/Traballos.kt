@@ -52,7 +52,8 @@ data class FicheiroSubidoOut(
     val alumno_id: Int? = null,
     val nome_alumno: String? = null,
     val ficheiro_id: Int? = null,
-    val pendente_id: String? = null
+    val pendente_id: String? = null,
+    val data_subida: String? = null
 )
 
 @Serializable

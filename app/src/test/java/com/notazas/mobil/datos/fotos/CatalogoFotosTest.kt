@@ -74,4 +74,25 @@ class CatalogoFotosTest {
         val nova = materia().copy(traballos = mapOf("T1" to listOf(traballo.copy(nome = "Mapa físico"))))
         assertEquals(123, foto.resolverColumna(nova, listOf(columna.copy(nome = "Mapa físico"))))
     }
+
+    @Test fun galeriaRequireUnUnicoQrDoGrupo() {
+        val galeria = GaleriaLocal(materia().destinoLocal("conta", "T1", -1))
+        assertEquals(foto, galeria.datos(checkNotNull(galeria.detectar(listOf(" q1 ")))))
+        assertNull(galeria.detectar(emptyList()))
+        assertNull(galeria.detectar(listOf(null)))
+        assertNull(galeria.detectar(listOf("q3")))
+        assertNull(galeria.detectar(listOf("q1", "q3")))
+    }
+
+    @Test fun asignacionManualConservaCodigoEColumnaReais() {
+        val local = materia().copy(alumnos = linkedMapOf("q3" to "Lúa Seoane", "q1" to "Ana Pérez"))
+            .conTraballos("T1", listOf(columna.copy(id = 74, nome = "Outro"), columna))
+        val galeria = GaleriaLocal(local.destinoLocal("conta", "T1", -2))
+        val elixida = galeria.alumnos.sortedBy { it.nome_completo }.first()
+        val datos = galeria.datos(elixida)
+        assertEquals("q1", datos.qr)
+        assertEquals("Ana Pérez", datos.alumno)
+        assertEquals("Mapa", datos.traballo)
+        assertEquals(123, datos.columnaId)
+    }
 }

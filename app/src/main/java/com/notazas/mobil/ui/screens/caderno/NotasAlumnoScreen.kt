@@ -97,6 +97,8 @@ import com.notazas.mobil.datos.modelos.mediaSobre10
 import com.notazas.mobil.datos.rede.ApiClient
 import com.notazas.mobil.datos.util.intentAbrirPdf
 import com.notazas.mobil.datos.util.xerarSemanasCurso
+import com.notazas.mobil.datos.modelos.FicheiroColumnaOut
+import com.notazas.mobil.ui.componentes.BotonEliminarFoto
 import com.notazas.mobil.ui.componentes.VisorPdf
 import com.notazas.mobil.ui.screens.destrezas.FollaDestrezasSheet
 import com.notazas.mobil.ui.screens.destrezas.animarTransicions
@@ -204,7 +206,7 @@ fun NotasAlumnoScreen(
     BackHandler(onBack = onVoltar)
     val contexto = LocalContext.current
     var edicion by remember { mutableStateOf<EdicionNota?>(null) }
-    var fotosAbertas by remember { mutableStateOf<List<Int>?>(null) }
+    var traballoAberto by remember(alumnoId) { mutableStateOf<ColumnaOut?>(null) }
     var pdfAberto by remember { mutableStateOf<PdfAberto?>(null) }
     // Materias co desglose da nota desplegado (por id de asignación).
     val expandidas = remember { mutableStateMapOf<Int, Boolean>() }
@@ -257,7 +259,7 @@ fun NotasAlumnoScreen(
             estado.modoFoiraDeLina -> viewModel.mostrarAviso("As fotos só se poden ver co servidor do colexio.")
             detalle == null || detalle.cargando -> viewModel.mostrarAviso("Cargando os ficheiros do alumno…")
             fotos.isEmpty() -> viewModel.mostrarAviso("Este traballo non ten fotos.")
-            else -> fotosAbertas = fotos
+            else -> traballoAberto = col
         }
     }
 
@@ -459,7 +461,18 @@ fun NotasAlumnoScreen(
     }
 
     // ----- Fotos do traballo -----
-    fotosAbertas?.let { ids -> VisorFotos(ids = ids, onPechar = { fotosAbertas = null }) }
+    traballoAberto?.let { col ->
+        val fotos = detalle?.fotos?.get(col.id).orEmpty()
+        if (fotos.isNotEmpty()) VisorFotos(
+            fotos = fotos,
+            traballo = col.nome,
+            onEliminar = { foto ->
+                viewModel.eliminarFoto(alumnoId, foto)
+                if (fotos.size == 1) traballoAberto = null
+            },
+            onPechar = { traballoAberto = null }
+        )
+    }
 
     // ----- PDF do exame, dentro da app -----
     pdfAberto?.let { pdf ->
@@ -1078,14 +1091,24 @@ private fun FilaSemanaActitude(etiqueta: String, numero: Int, media: Double?, re
 /** Fotos dun traballo a pantalla completa: desliza para pasar de foto e
  * toca dúas veces para ampliar (arrastrando mentres está ampliada). */
 @Composable
-private fun VisorFotos(ids: List<Int>, onPechar: () -> Unit) {
+private fun VisorFotos(
+    fotos: List<FicheiroColumnaOut>,
+    traballo: String,
+    onEliminar: suspend (FicheiroColumnaOut) -> Unit,
+    onPechar: () -> Unit
+) {
     Dialog(onDismissRequest = onPechar, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        val pager = rememberPagerState { ids.size }
+        val pager = rememberPagerState { fotos.size }
+        val indice = pager.currentPage.coerceIn(fotos.indices)
+        val foto = fotos[indice]
         var ampliada by remember { mutableStateOf(false) }
 
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            HorizontalPager(state = pager, userScrollEnabled = !ampliada, modifier = Modifier.fillMaxSize()) { pagina ->
-                FotoAmpliable(url = ApiClient.urlImaxeFicheiro(ids[pagina]), onAmpliada = { ampliada = it })
+            HorizontalPager(state = pager, key = { fotos[it].id }, userScrollEnabled = !ampliada,
+                modifier = Modifier.fillMaxSize()) { pagina ->
+                val imaxe = fotos[pagina]
+                FotoAmpliable(url = ApiClient.urlImaxeFicheiro(imaxe.id)?.let { "$it&v=${imaxe.data_subida}" },
+                    onAmpliada = { ampliada = it })
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
@@ -1096,10 +1119,16 @@ private fun VisorFotos(ids: List<Int>, onPechar: () -> Unit) {
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "${pager.currentPage + 1} / ${ids.size}",
+                    "${indice + 1} / ${fotos.size}",
                     style = MaterialTheme.typography.labelLarge, color = Color.White,
                     modifier = Modifier.padding(end = 12.dp)
                 )
+                if (!pager.isScrollInProgress) {
+                    BotonEliminarFoto("$traballo · Foto ${indice + 1} de ${fotos.size}") {
+                        onEliminar(foto)
+                        ampliada = false
+                    }
+                }
             }
         }
     }

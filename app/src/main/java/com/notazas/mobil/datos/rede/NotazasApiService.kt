@@ -35,6 +35,7 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Multipart
 import retrofit2.http.Part
@@ -117,6 +118,14 @@ interface NotazasApiService {
     // Ficheiros (fotos de traballos e PDFs de exames) dun alumno.
     @GET("traballos/alumno/{alumnoId}")
     suspend fun listarFicheirosAlumno(@Path("alumnoId") alumnoId: Int): List<FicheiroColumnaOut>
+
+    @DELETE("traballos/ficheiro/{ficheiroId}")
+    suspend fun eliminarFotoTraballo(
+        @Path("ficheiroId") ficheiroId: Int,
+        @Query("alumno_id") alumnoId: Int,
+        @Query("columna_id") columnaId: Int,
+        @Query("data_subida") dataSubida: String
+    )
 
     // Ficheiro orixinal completo. Valida o token por query param (non
     // por cabeceira): ver ApiClient.descargarFicheiro().

@@ -10,6 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.common.InputImage
 import com.notazas.mobil.datos.fotos.*
 import com.notazas.mobil.datos.local.SeleccionActual
 import com.notazas.mobil.datos.local.SesionLocal
@@ -22,6 +25,7 @@ import com.notazas.mobil.datos.modelos.Trimestre
 import com.notazas.mobil.datos.offline.TRIMESTRES_OFFLINE
 import com.notazas.mobil.datos.offline.comoColumnaOut
 import com.notazas.mobil.datos.rede.ApiClient
+import com.notazas.mobil.datos.util.conImaxeReducida
 import com.notazas.mobil.datos.util.ordenadosPorNome
 import com.notazas.mobil.datos.util.reducirImaxe
 import java.io.File
@@ -43,7 +47,7 @@ internal data class RevisionFoto(val ficheiro: File, val datos: DatosFoto, val j
 
 enum class PasoTraballos { TRABALLO, FOTOS, SUBINDO, RESULTADO }
 
-/** Unha foto xa procesada polo servidor. Sen `alumnoId` = pendente de
+/** Unha foto xa procesada. Sen `alumnoId` = pendente de
  * asignar a man (o QR non se leu). */
 data class ResultadoFoto(
     val clave: String,
@@ -51,7 +55,10 @@ data class ResultadoFoto(
     val alumnoId: Int?,
     val nomeAlumno: String?,
     val ficheiroId: Int?,
-    val pendenteId: String?
+    val pendenteId: String?,
+    val uriLocal: Uri? = null,
+    val dataSubida: String? = null,
+    val copiaPendente: File? = null
 )
 
 data class SubirTraballosUiState(
@@ -86,6 +93,7 @@ data class SubirTraballosUiState(
 
 class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
     private var catalogo: List<MateriaFotos> = emptyList()
+    private var galeriaLocal: GaleriaLocal? = null
     private var conta = ""
     private var carga: Job? = null
     internal var camara by mutableStateOf<DestinoFoto?>(null)
@@ -305,18 +313,14 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 check(datos.alumnos.isNotEmpty())
-                val traballos = datos.traballos[trimestre.nome].orEmpty()
-                val uid = if (estado.senServidor) {
-                    traballos[-1 - traballo.id].uid
-                } else {
-                    traballos.singleOrNull { it.nome == traballo.nome }?.uid
-                }
                 check(estado.columnaSeleccionada == traballo && estado.asignacionSeleccionada == materia &&
                     estado.trimestreSeleccionado == trimestre && sesion == SesionLocal.cargar())
-                val idReal = if (estado.senServidor) {
-                    datos.idsPorTrimestre[trimestre.nome]?.getOrNull(-1 - traballo.id)
-                } else traballo.id
-                camara = DestinoFoto(conta, datos, trimestre.nome, traballo.nome, idReal, uid)
+                camara = if (estado.senServidor) {
+                    datos.destinoLocal(conta, trimestre.nome, traballo.id)
+                } else {
+                    val uid = datos.traballos[trimestre.nome]?.singleOrNull { it.nome == traballo.nome }?.uid
+                    DestinoFoto(conta, datos, trimestre.nome, traballo.nome, traballo.id, uid)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -422,17 +426,37 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Paso 2: fotos ----------
 
-    fun irAFotos() {
-        if (estado.senServidor || estado.columnaSeleccionadaId == null) return
+    fun irAFotos(): Boolean {
+        if (preparando || estado.paso != PasoTraballos.TRABALLO) return false
+        val traballo = estado.columnaSeleccionada ?: return false
+        if (estado.senServidor) {
+            val materia = catalogo.singleOrNull { it.asignacion.id == estado.asignacionSeleccionada?.id }
+            val trimestre = estado.trimestreSeleccionado ?: return false
+            if (materia == null || materia.alumnos.isEmpty()) {
+                estado = estado.copy(erro = "Falta o alumnado deste grupo. Actualiza con BoxAbalar ou co servidor.")
+                return false
+            }
+            val local = GaleriaLocal(materia.destinoLocal(conta, trimestre.nome, traballo.id))
+            galeriaLocal = local
+            estado = estado.copy(alumnos = local.alumnos.ordenadosPorNome { it.nome_completo })
+        }
         estado = estado.copy(paso = PasoTraballos.FOTOS, erroSubida = null)
+        return true
     }
 
     fun volverATraballo() {
+        if (estado.resultados.isNotEmpty()) {
+            estado = estado.copy(paso = PasoTraballos.RESULTADO)
+            return
+        }
+        galeriaLocal = null
         estado = estado.copy(paso = PasoTraballos.TRABALLO, erroSubida = null)
     }
 
     fun engadirFotos(uris: List<Uri>) {
-        estado = estado.copy(fotos = (estado.fotos + uris).distinct(), erroSubida = null)
+        if (estado.paso != PasoTraballos.FOTOS) return
+        val procesadas = estado.resultados.mapNotNull { it.uriLocal }.toSet()
+        estado = estado.copy(fotos = (estado.fotos + uris).distinct() - procesadas, erroSubida = null)
     }
 
     fun quitarFoto(uri: Uri) {
@@ -445,12 +469,17 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
      * unha tanda falla, as xa subidas non se repiten (quítanse da lista). */
     fun subir(contexto: Context) {
         val columnaId = estado.columnaSeleccionadaId ?: return
-        if (estado.senServidor) return
         val lote = estado.fotos
-        if (lote.isEmpty() || estado.paso == PasoTraballos.SUBINDO) return
+        if (lote.isEmpty() || estado.paso != PasoTraballos.FOTOS) return
         val app = contexto.applicationContext
 
         estado = estado.copy(paso = PasoTraballos.SUBINDO, subidas = 0, totalSubida = lote.size, erroSubida = null)
+
+        if (estado.senServidor) {
+            val local = checkNotNull(galeriaLocal)
+            viewModelScope.launch { procesarGaleria(local, lote) }
+            return
+        }
 
         viewModelScope.launch {
             var feitas = 0
@@ -478,7 +507,8 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                                 alumnoId = it.alumno_id,
                                 nomeAlumno = it.nome_alumno,
                                 ficheiroId = it.ficheiro_id,
-                                pendenteId = it.pendente_id
+                                pendenteId = it.pendente_id,
+                                dataSubida = it.data_subida
                             )
                         }
                         feitas += tanda.size
@@ -506,6 +536,65 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // Unha soa imaxe en memoria. Só se gardan as fotos cun alumno confirmado.
+    private suspend fun procesarGaleria(local: GaleriaLocal, lote: List<Uri>) {
+        val app = getApplication<Application>()
+        var gardadas = false
+        val lector = try { BarcodeScanning.getClient(opcionsQr) } catch (_: Exception) { null }
+        try {
+            for ((indice, uri) in lote.withIndex()) {
+                val resultado = try {
+                    conImaxeReducida(app, uri) { foto ->
+                        val alumno = try {
+                            lector?.let {
+                                val codigos = Tasks.await(it.process(InputImage.fromBitmap(foto, 0)))
+                                local.detectar(codigos.map { codigo -> codigo.rawValue })
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null // Se falla o lector, aínda se pode asignar a man.
+                        }
+                        val copia = alumno?.let {
+                            gardarGaleria(local, it, foto.comoJpeg()).also { gardadas = true }
+                        }
+                        ResultadoFoto(
+                            clave = UUID.randomUUID().toString(), qrAtopado = alumno != null,
+                            alumnoId = alumno?.alumno_id, nomeAlumno = alumno?.nome_completo,
+                            ficheiroId = null, pendenteId = null, uriLocal = uri, copiaPendente = copia
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                estado = estado.copy(
+                    subidas = indice + 1,
+                    fotos = if (resultado == null) estado.fotos else estado.fotos - uri,
+                    resultados = if (resultado == null) estado.resultados else estado.resultados + resultado
+                )
+            }
+        } finally {
+            // Un único intento de conexión por lote, mesmo se se interrompe.
+            if (gardadas) runCatching { EnvioFotos.programar(app) }
+            lector?.close()
+        }
+        val erros = estado.fotos.size
+        estado = estado.copy(
+            paso = if (erros == 0) PasoTraballos.RESULTADO else PasoTraballos.FOTOS,
+            erroSubida = if (erros == 0) null else
+                "Fotos que non se puideron procesar: $erros. Téntao de novo ou volve atrás. Os orixinais seguen na galería."
+        )
+    }
+
+    private suspend fun gardarGaleria(local: GaleriaLocal, alumno: FilaAlumnoGradebook, jpeg: ByteArray): File {
+        val app = getApplication<Application>()
+        val contaFoto = local.destino.conta
+        check(SesionLocal.cargar()?.contaFotos == contaFoto)
+        return AlmacenFotos(app, contaFoto).gardar(local.datos(alumno), jpeg)
+    }
+
     // ---------- Paso 4: resultado e asignación a man ----------
 
     fun abrirAsignar(resultado: ResultadoFoto) {
@@ -513,33 +602,36 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun pecharAsignar() {
+        if (estado.asignando) return
         estado = estado.copy(fotoAAsignar = null, erroAsignar = null)
     }
 
     fun asignar(alumno: FilaAlumnoGradebook) {
         val resultado = estado.fotoAAsignar ?: return
-        val pendenteId = resultado.pendenteId ?: return
         val columnaId = estado.columnaSeleccionadaId ?: return
-        if (estado.asignando) return
+        if (estado.asignando || resultado.alumnoId != null) return
         estado = estado.copy(asignando = true, erroAsignar = null)
         viewModelScope.launch {
             try {
-                val resposta = ApiClient.servizo.asignarManual(
-                    AsignacionManualIn(pendente_id = pendenteId, alumno_id = alumno.alumno_id, columna_id = columnaId)
-                )
+                val asignada = if (estado.senServidor) {
+                    val local = checkNotNull(galeriaLocal)
+                    val app = getApplication<Application>()
+                    val copia = conImaxeReducida(app, checkNotNull(resultado.uriLocal)) { foto ->
+                        gardarGaleria(local, alumno, foto.comoJpeg()).also { runCatching { EnvioFotos.programar(app) } }
+                    }
+                    resultado.copy(alumnoId = alumno.alumno_id, nomeAlumno = alumno.nome_completo, copiaPendente = copia)
+                } else {
+                    val resposta = ApiClient.servizo.asignarManual(
+                        AsignacionManualIn(pendente_id = checkNotNull(resultado.pendenteId),
+                            alumno_id = alumno.alumno_id, columna_id = columnaId)
+                    )
+                    resultado.copy(alumnoId = resposta.alumno_id, nomeAlumno = resposta.nome_alumno,
+                        ficheiroId = resposta.ficheiro_id, pendenteId = null, dataSubida = resposta.data_subida)
+                }
                 estado = estado.copy(
                     asignando = false,
                     fotoAAsignar = null,
-                    resultados = estado.resultados.map {
-                        if (it.clave == resultado.clave) {
-                            it.copy(
-                                alumnoId = resposta.alumno_id,
-                                nomeAlumno = resposta.nome_alumno,
-                                ficheiroId = resposta.ficheiro_id,
-                                pendenteId = null
-                            )
-                        } else it
-                    }
+                    resultados = estado.resultados.map { if (it.clave == resultado.clave) asignada else it }
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -550,8 +642,20 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    suspend fun eliminarFoto(foto: ResultadoFoto) {
+        check(foto in estado.resultados && SesionLocal.cargar()?.contaFotos == conta)
+        if (estado.senServidor) {
+            foto.copiaPendente?.let { EnvioFotos.retirarPendente(getApplication(), conta, it) }
+        } else {
+            ApiClient.servizo.eliminarFotoTraballo(checkNotNull(foto.ficheiroId), checkNotNull(foto.alumnoId),
+                checkNotNull(estado.columnaSeleccionadaId), checkNotNull(foto.dataSubida))
+        }
+        estado = estado.copy(resultados = estado.resultados - foto)
+    }
+
     /** Remata o fluxo: limpa fotos e resultados, mantendo materia e trimestre. */
     fun reiniciar() {
+        galeriaLocal = null
         estado = estado.copy(
             paso = PasoTraballos.TRABALLO,
             fotos = emptyList(),

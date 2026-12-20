@@ -74,6 +74,28 @@ internal fun MateriaFotos.conTraballos(trimestre: String, columnas: List<Columna
 internal fun lerQr(texto: String?, alumnos: Map<String, String>): String? =
     texto?.trim()?.takeIf { it.isNotEmpty() && it in alumnos }
 
+internal fun MateriaFotos.destinoLocal(conta: String, trimestre: String, idLocal: Int): DestinoFoto {
+    val indice = -1 - idLocal
+    val columna = traballos.getValue(trimestre)[indice]
+    return DestinoFoto(conta, this, trimestre, columna.nome, idsPorTrimestre[trimestre]?.getOrNull(indice), columna.uid)
+}
+
+/** Os identificadores locais só serven para seleccionar unha fila. Ao enviar úsase o QR. */
+internal class GaleriaLocal(val destino: DestinoFoto) {
+    private val porQr = destino.alumnos.entries.mapIndexed { i, (qr, nome) ->
+        qr to FilaAlumnoGradebook(-1 - i, nome)
+    }.toMap()
+    val alumnos = porQr.values.toList()
+
+    fun detectar(codigos: List<String?>): FilaAlumnoGradebook? =
+        lerQr(codigos.singleOrNull(), destino.alumnos)?.let { porQr[it] }
+
+    fun datos(alumno: FilaAlumnoGradebook): DatosFoto {
+        val qr = porQr.entries.single { it.value == alumno }.key
+        return destino.metadatos(qr)
+    }
+}
+
 internal data class DestinoFoto(
     val conta: String,
     val materia: MateriaFotos,

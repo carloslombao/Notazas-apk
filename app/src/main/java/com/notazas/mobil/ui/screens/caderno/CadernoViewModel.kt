@@ -42,6 +42,7 @@ import com.notazas.mobil.ui.componentes.corMateria
 import com.notazas.mobil.ui.componentes.coresDasMaterias
 import com.notazas.mobil.ui.screens.destrezas.Destreza
 import com.notazas.mobil.ui.screens.destrezas.FollaDestrezas
+import com.notazas.mobil.datos.modelos.FicheiroColumnaOut
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -72,8 +73,8 @@ data class DetalleAlumnoCaderno(
     val cargando: Boolean = true,
     /** columnaId do exame (de calquera materia) -> id do ficheiro PDF escaneado. */
     val pdfExame: Map<Int, Int> = emptyMap(),
-    /** columnaId do traballo -> ids das fotos (máis antiga primeiro). */
-    val fotos: Map<Int, List<Int>> = emptyMap(),
+    /** columnaId do traballo -> fotos (máis antiga primeiro). */
+    val fotos: Map<Int, List<FicheiroColumnaOut>> = emptyMap(),
     val aspectos: List<AspectoActitudeOut> = emptyList(),
     val semanasActitude: List<ActitudeSemanalOut> = emptyList()
 )
@@ -505,7 +506,7 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
                     val fotos = ficheiros.await().orEmpty()
                         .filter { it.tipo == "traballo" && it.columna_id != null }
                         .sortedBy { it.data_subida }
-                        .groupBy({ it.columna_id!! }, { it.id })
+                        .groupBy { it.columna_id!! }
                     DetalleAlumnoCaderno(
                         alumnoId = alumnoId, cargando = false, pdfExame = pdfExame, fotos = fotos,
                         aspectos = aspectos.await().orEmpty().sortedBy { it.orde },
@@ -516,6 +517,17 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
             // Se mentres tanto se cambiou de alumno, esta resposta xa non vale.
             if (estado.detalleAlumno?.alumnoId == alumnoId) estado = estado.copy(detalleAlumno = detalle)
         }
+    }
+
+    suspend fun eliminarFoto(alumnoId: Int, foto: FicheiroColumnaOut) {
+        val columna = checkNotNull(foto.columna_id)
+        val actual = checkNotNull(estado.detalleAlumno)
+        check(actual.alumnoId == alumnoId && foto in actual.fotos[columna].orEmpty())
+        ApiClient.servizo.eliminarFotoTraballo(foto.id, alumnoId, columna, foto.data_subida)
+        val detalle = estado.detalleAlumno ?: return
+        if (detalle.alumnoId != alumnoId) return
+        val restantes = detalle.fotos[columna].orEmpty() - foto
+        estado = estado.copy(detalleAlumno = detalle.copy(fotos = detalle.fotos + (columna to restantes)))
     }
 
     /** Descarga o PDF escaneado dun exame á caché e devolve o ficheiro para o visor de PDF da

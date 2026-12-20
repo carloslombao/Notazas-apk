@@ -33,6 +33,7 @@
              (mesmo deseño ca web, ver Notazas_Arquitectura_Acceso_Remoto.md) -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.Notazas"

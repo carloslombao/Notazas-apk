@@ -17,6 +17,7 @@ import com.notazas.mobil.datos.modelos.Trimestre
 import com.notazas.mobil.datos.local.SeleccionActual
 import com.notazas.mobil.datos.offline.CacheAsignacionEntrada
 import com.notazas.mobil.datos.offline.CacheOffline
+import com.notazas.mobil.datos.offline.materiasSenServidor
 import com.notazas.mobil.datos.offline.TRIMESTRES_OFFLINE
 import com.notazas.mobil.datos.offline.columnasDestrezas
 import com.notazas.mobil.datos.offline.comoAsignacion
@@ -129,11 +130,11 @@ class DestrezasViewModel(application: Application) : AndroidViewModel(applicatio
 
     private suspend fun cargarInicialOffline() {
         val contexto = getApplication<Application>()
-        val entradas = CacheOffline.listarAsignacionsCacheadas(contexto)
+        val entradas = materiasSenServidor(contexto)
         if (entradas.isEmpty()) {
             estado = estado.copy(
                 cargando = false,
-                erro = "Sen conexión e sen datos preparados para traballar fóra do colexio. Conéctate unha vez e prepárao en Axustes."
+                erro = "Non se atoparon copias verificadas para esta conta. Comproba a conexión a BoxAbalar e volve abrir esta sección. Se continúa, conecta co servidor do centro. Non borres os datos da app."
             )
             return
         }

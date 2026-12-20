@@ -5,6 +5,11 @@ import android.system.Os
 import androidx.security.crypto.EncryptedFile
 import androidx.security.crypto.MasterKey
 import com.notazas.mobil.datos.fotos.contaFotos
+import com.notazas.mobil.datos.fotos.AlmacenFotos
+import com.notazas.mobil.datos.fotos.AsignacionBox
+import com.notazas.mobil.datos.fotos.MateriaFotos
+import com.notazas.mobil.datos.local.CredenciaisRemotas
+import com.notazas.mobil.datos.local.CredenciaisRemotasGardadas
 import com.notazas.mobil.datos.local.SesionLocal
 import com.notazas.mobil.datos.modelos.AspectoActitudeOut
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +67,73 @@ object CacheOffline {
             escribir(arquivo(e.asignacion_id), e)
         }
 
-        // Só migrar unha materia que o propio servidor atribúe a esta conta.
+        private fun arquivar(f: File) {
+            // EncryptedFile autentica o nome, tamén na copia de seguridade.
+            val destino = File(raiz, "anteriores").apply { mkdirs() }
+            val copia = File(destino, f.name)
+            if (!copia.exists()) f.renameTo(copia)
+        }
+
+        /** A versión 1.0.15 gardaba as materias nun cartafol común. Non abonda co id.
+         * Comprobamos a ruta persoal e o docente ou o catálogo cifrado da sesión. */
+        fun recuperarAnteriores(acceso: CredenciaisRemotasGardadas?) {
+            val cartafol = File(app.filesDir, "cache_offline")
+            val anteriores = cartafol.listFiles().orEmpty().filter {
+                it.name.startsWith("asignacion_") && it.name.endsWith(".json")
+            }
+            if (anteriores.isEmpty()) return
+            val catalogo by lazy { runCatching { AlmacenFotos(app, id).lerCatalogo() }.getOrDefault(emptyList()) }
+            val centro by lazy { ler<CacheCentroResposta>(File(cartafol, "centro.json")) }
+            val pendentes = app.getSharedPreferences("cache_offline_pendentes", Context.MODE_PRIVATE)
+                .getStringSet("asignacions_pendentes", emptySet()).orEmpty()
+            for (f in anteriores) {
+                val e = ler<CacheAsignacionEntrada>(f) ?: continue
+                val n = e.asignacion_id
+                if (f.name != arquivo(n).name || n <= 0 || e.contaLocal != null) continue
+                val s = e.snapshot
+                val ruta = acceso?.nextcloudPersoal?.usuario?.let {
+                    AsignacionBox(s.materia, s.curso_nome, s.grupo_letra, s.ano_academico).ruta(it)
+                }
+                val titular = !acceso?.emailDocente.isNullOrBlank() &&
+                    acceso?.emailDocente.equals(s.profesor_email, true) && ruta == e.ruta_webdav
+                if (!titular && (ruta != null && ruta != e.ruta_webdav ||
+                        !e.coincideCoCatalogo(catalogo, centro?.snapshot))) continue
+                val pendente = n.toString() in pendentes || e.pendenteLocal
+                val actual = entrada(n)
+                if (arquivo(n).exists() && actual == null) continue
+                if (actual != null && (actual.ruta_webdav != e.ruta_webdav ||
+                        !actual.snapshot.mesmaMateria(s))) continue
+                runCatching {
+                    if (actual == null || pendente) {
+                        val datos = if (actual == null) s else fusionarSnapshots(s, actual.snapshot)
+                        gardar(e.copy(snapshot = datos, contaLocal = id, pendenteLocal = pendente))
+                    }
+                    if (!File(raiz, "aspectos.json").exists() && e.coincideCoCatalogo(catalogo, centro?.snapshot)) {
+                        ler<List<AspectoActitudeOut>>(File(cartafol, "aspectos_actitude.json"))?.let {
+                            escribir(File(raiz, "aspectos.json"), it)
+                        }
+                    }
+                    arquivar(f)
+                }
+            }
+        }
+
+        private fun CacheAsignacionEntrada.coincideCoCatalogo(
+            catalogo: List<MateriaFotos>, centro: SnapshotCentro?
+        ): Boolean {
+            val a = catalogo.singleOrNull { it.asignacion.id == asignacion_id && it.asignacion.esMina &&
+                it.ano == snapshot.ano_academico && it.asignacion.materia == snapshot.materia &&
+                it.asignacion.grupo == snapshot.curso_nome + snapshot.grupo_letra } ?: return false
+            val grupo = centro?.cursos?.singleOrNull { it.nome == snapshot.curso_nome && it.ano_academico == a.ano }
+                ?.grupos?.singleOrNull { it.letra == snapshot.grupo_letra } ?: return false
+            val fila = grupo.alumnado.filter { it.activo }.associateBy { it.apelidos to it.nome }
+            return snapshot.alumnado.isNotEmpty() && snapshot.alumnado.all { alumno ->
+                val uid = fila[alumno.apelidos to alumno.nome]?.qr_uid
+                !uid.isNullOrBlank() && a.alumnos[uid] == "${alumno.nome} ${alumno.apelidos}".trim()
+            }
+        }
+
+        // O servidor tamén pode acreditar a titularidade tras a primeira conexión.
         fun migrar(actual: CacheAsignacionEntrada): CacheAsignacionEntrada? {
             val n = actual.asignacion_id
             val vella = File(app.filesDir, "cache_offline/asignacion_$n.json")
@@ -76,7 +147,7 @@ object CacheOffline {
                 a.profesor_email != b.profesor_email || !a.mesmaMateria(b)) return null
             val nova = actual.copy(snapshot = fusionarSnapshots(a, b), contaLocal = id, pendenteLocal = true)
             gardar(nova)
-            check(vella.renameTo(File(raiz, "anterior_$n.json")))
+            arquivar(vella)
             return nova
         }
     }
@@ -88,6 +159,14 @@ object CacheOffline {
                 Conta(c.applicationContext, conta).bloque()
             }
         }
+
+    suspend fun recuperarAnteriores(c: Context) {
+        if (!withContext(Dispatchers.IO) { File(c.filesDir, "cache_offline").isDirectory }) return
+        val credenciais = try { CredenciaisRemotas.cargar() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { null }
+        acceso(c) { recuperarAnteriores(credenciais?.takeIf { it.contaFotos == id }) }
+    }
 
     suspend fun lerAsignacion(c: Context, n: Int) = acceso(c) { entrada(n) }
     suspend fun listarAsignacionsCacheadas(c: Context) = acceso(c) {
@@ -109,12 +188,28 @@ object CacheOffline {
             nova
         })
 
+    /** BoxAbalar non ten os ids SQL. Un id negativo só identifica esta materia no móbil. */
+    internal suspend fun engadirDeBox(c: Context, conta: String, ruta: String, s: SnapshotAsignacion) =
+        acceso(c) {
+            check(id == conta)
+            if (ids().any { entrada(it)?.ruta_webdav == ruta }) return@acceso false
+            var n = ruta.hashCode() or Int.MIN_VALUE
+            while (arquivo(n).exists()) n = if (n == -1) Int.MIN_VALUE else n + 1
+            gardar(CacheAsignacionEntrada(n, ruta, s, contaLocal = id))
+            true
+        } == true
+
     suspend fun importar(c: Context, e: CacheAsignacionEntrada, conta: String) = acceso(c) {
         check(id == conta)
         val f = arquivo(e.asignacion_id)
         if (f.exists() && entrada(e.asignacion_id)?.pendenteLocal != false) return@acceso
-        if (!f.exists() && migrar(e) != null) return@acceso
-        gardar(e.copy(contaLocal = id, pendenteLocal = false))
+        val deBox = ids().filter { it < 0 }.mapNotNull { entrada(it) }.singleOrNull {
+            it.ruta_webdav == e.ruta_webdav && it.snapshot.mesmaMateria(e.snapshot)
+        }
+        // Unha copia temporal con cambios queda como única copia ata que se confirme o envío.
+        if (deBox?.pendenteLocal == true) return@acceso
+        if (f.exists() || migrar(e) == null) gardar(e.copy(contaLocal = id, pendenteLocal = false))
+        if (deBox != null) arquivo(deBox.asignacion_id).delete()
     }
 
     suspend fun confirmar(c: Context, lida: CacheAsignacionEntrada, resultado: SnapshotAsignacion) =

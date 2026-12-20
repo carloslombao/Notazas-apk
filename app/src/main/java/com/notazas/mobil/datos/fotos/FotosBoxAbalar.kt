@@ -123,7 +123,7 @@ internal suspend fun CentroFotos.descargarMaterias(
             val actual = listOfNotNull(local?.snapshot, remota).maxByOrNull { it.modificado_en }
             val grupo = cursos.singleOrNull { it.nome == a.curso_nome && it.ano_academico == a.ano_academico }
                 ?.grupos?.singleOrNull { it.letra == a.grupo_letra } ?: return@async null
-            val listado = grupo.alumnado.filter { it.activo }.map { SnapshotAlumnoBase(it.nome, it.apelidos) }
+            val listado = grupo.alumnado.filter { it.activo }.map { SnapshotAlumnoBase(it.nome, it.apelidos, qr_uid = it.qr_uid) }
             val materia = SnapshotAsignacion(
                 materia = a.materia, curso_nome = a.curso_nome, grupo_letra = a.grupo_letra,
                 ano_academico = a.ano_academico, alumnado = listado,
@@ -146,7 +146,14 @@ internal suspend fun catalogoSenServidor(contexto: Context, conta: String): Cata
         if (sesion == null || sesion.contaFotos != conta) return@withContext CatalogoCamara(emptyList(), false)
         val almacen = AlmacenFotos(contexto.applicationContext, conta)
         val gardado = tentarLectura { almacen.lerCatalogo() }.orEmpty()
-        val local = CatalogoCamara(gardado, false)
+        CacheOffline.recuperarAnteriores(contexto)
+        val cache = CacheOffline.listarAsignacionsCacheadas(contexto).filter { it.contaLocal == conta }
+        val doCaderno = CacheOffline.lerCentro(contexto)?.let { catalogoFotos(cache, it.snapshot) }.orEmpty()
+        if (SesionLocal.cargar() != sesion) return@withContext CatalogoCamara(emptyList(), false)
+        val local = CatalogoCamara(gardado + doCaderno.filter { nova ->
+            nova.alumnos.isNotEmpty() && gardado.none { it.ano == nova.ano &&
+                it.asignacion.materia == nova.asignacion.materia && it.asignacion.grupo == nova.asignacion.grupo }
+        }, false)
         val acceso = tentarLectura { CredenciaisRemotas.cargar() } ?: return@withContext local
         if (acceso.contaFotos != null && acceso.contaFotos != conta) return@withContext local
 
@@ -158,7 +165,6 @@ internal suspend fun catalogoSenServidor(contexto: Context, conta: String): Cata
         val propias = centro.propias(sesion, acceso) ?: return@withContext local
         val persoal = acceso.nextcloudPersoal
         val cliente = persoal?.let { WebDavClient(it.urlServidor, it.usuario, it.token) }
-        val cache = tentarLectura { CacheOffline.listarAsignacionsCacheadas(contexto) }.orEmpty()
         val materias = centro.descargarMaterias(propias, gardado, cache, persoal?.usuario) { ruta ->
             cliente?.ler(ruta)?.let { cifrado ->
                 jsonFotos.decodeFromString<SnapshotAsignacion>(FernetCifrado.descifrar(cifrado, acceso.notazasFieldKey))

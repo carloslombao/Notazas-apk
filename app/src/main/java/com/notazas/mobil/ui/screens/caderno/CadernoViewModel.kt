@@ -22,6 +22,7 @@ import com.notazas.mobil.datos.modelos.Trimestre
 import com.notazas.mobil.datos.offline.ASPECTOS_POR_DEFECTO
 import com.notazas.mobil.datos.offline.CacheAsignacionEntrada
 import com.notazas.mobil.datos.offline.CacheOffline
+import com.notazas.mobil.datos.offline.materiasSenServidor
 import com.notazas.mobil.datos.offline.TRIMESTRES_OFFLINE
 import com.notazas.mobil.datos.offline.actitudeAlumnoOfflineGrupo
 import com.notazas.mobil.datos.offline.alumnoOfflinePorId
@@ -207,11 +208,11 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun cargarInicialOffline() {
-        val entradas = CacheOffline.listarAsignacionsCacheadas(getApplication())
+        val entradas = materiasSenServidor(getApplication())
         if (entradas.isEmpty()) {
             estado = estado.copy(
                 cargando = false,
-                erro = "Sen conexión e sen datos gardados no móbil. Abre a app unha vez con conexión ao servidor (cole ou casa) e co teu BoxAbalar persoal configurado na web para que se garden."
+                erro = "Non se atoparon copias verificadas para esta conta. Comproba a conexión a BoxAbalar e volve abrir esta sección. Se continúa, conecta co servidor do centro. Non borres os datos da app."
             )
             return
         }

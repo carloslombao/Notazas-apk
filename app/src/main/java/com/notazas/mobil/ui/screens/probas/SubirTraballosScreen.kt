@@ -128,16 +128,35 @@ fun SubirTraballosScreen(
         selectorFotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
-    val atras = {
+    var confirmarSaida by rememberSaveable { mutableStateOf(false) }
+    val rematar = {
+        viewModel.reiniciar()
+        onSair()
+    }
+    val atras: () -> Unit = {
         when (estado.paso) {
             PasoTraballos.TRABALLO -> onSair()
             PasoTraballos.FOTOS -> viewModel.volverATraballo()
             PasoTraballos.SUBINDO -> Unit
-            PasoTraballos.RESULTADO -> {
-                viewModel.reiniciar()
-                onSair()
+            PasoTraballos.RESULTADO -> when {
+                estado.asignando -> Unit
+                estado.senServidor && estado.resultados.any { it.alumnoId == null } -> confirmarSaida = true
+                else -> rematar()
             }
         }
+    }
+    if (confirmarSaida && estado.paso == PasoTraballos.RESULTADO) {
+        AlertDialog(
+            onDismissRequest = { confirmarSaida = false },
+            title = { Text("Quedan fotos sen asignar") },
+            text = { Text("As fotos sen asignar seguirán na galería e non se enviarán ao servidor.") },
+            confirmButton = {
+                TextButton(onClick = { confirmarSaida = false }) { Text("Seguir asignando") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmarSaida = false; rematar() }) { Text("Rematar") }
+            }
+        )
     }
     BackHandler(onBack = atras)
     LaunchedEffect(viewModel) { viewModel.observarPendentes() }
@@ -187,7 +206,7 @@ fun SubirTraballosScreen(
                 text = when (estado.paso) {
                     PasoTraballos.TRABALLO -> "Subir fotos de traballos"
                     PasoTraballos.FOTOS -> estado.columnaSeleccionada?.nome ?: "Fotos"
-                    PasoTraballos.SUBINDO -> "Subindo fotos"
+                    PasoTraballos.SUBINDO -> if (estado.senServidor) "Procesando fotos" else "Subindo fotos"
                     PasoTraballos.RESULTADO -> "Resultado"
                 },
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
@@ -239,7 +258,9 @@ fun SubirTraballosScreen(
                     onNovo = viewModel::abrirNovo,
                     onCamara = viewModel::abrirCamara,
                     preparando = viewModel.preparando,
-                    onContinuar = viewModel::irAFotos
+                    onContinuar = {
+                        if (viewModel.irAFotos() && estado.fotos.isEmpty()) abrirGaleria()
+                    }
                 )
 
                 PasoTraballos.FOTOS -> PasoFotos(
@@ -255,10 +276,7 @@ fun SubirTraballosScreen(
                     estado = estado,
                     animar = animar,
                     onAsignar = viewModel::abrirAsignar,
-                    onRematar = {
-                        viewModel.reiniciar()
-                        onSair()
-                    }
+                    onRematar = atras
                 )
             }
         }
@@ -393,10 +411,10 @@ private fun PasoTraballo(
                     Spacer(Modifier.width(8.dp))
                     Text(if (preparando) "Preparando…" else "Cámara con QR")
                 }
-                if (!estado.senServidor) {
-                    OutlinedButton(onClick = onContinuar, enabled = habilitado, modifier = Modifier.fillMaxWidth()) {
-                        Text("Elixir fotos da galería")
-                    }
+                OutlinedButton(onClick = onContinuar, enabled = habilitado, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Elixir fotos da galería")
                 }
             }
         }
@@ -472,7 +490,7 @@ private fun PasoFotos(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        "Elixe da galería as fotos dos traballos. Que se vexa o QR da mesa en cada unha.",
+                        "Elixe da galería as fotos dos traballos. Se non se recoñece o QR, poderás asignar o alumno a man.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -519,7 +537,7 @@ private fun PasoFotos(
             ) {
                 Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Subir e detectar QR")
+                Text(if (estado.senServidor) "Gardar e detectar QR" else "Subir e detectar QR")
             }
         }
     }
@@ -573,7 +591,8 @@ private fun PasoSubindo(estado: SubirTraballosUiState, animar: Boolean) {
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            "Subindo e detectando QR… ${estado.subidas} de $total",
+            if (estado.senServidor) "Detectando QR… ${estado.subidas} de $total"
+            else "Subindo e detectando QR… ${estado.subidas} de $total",
             style = MaterialTheme.typography.bodyLarge
         )
         Spacer(Modifier.height(12.dp))
@@ -645,7 +664,7 @@ private fun PasoResultado(
                                 .padding(horizontal = 14.dp, vertical = 7.dp)
                         ) {
                             Text(
-                                "$pendentes sen QR",
+                                "$pendentes sen asignar",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = scheme.onErrorContainer
                             )
@@ -654,6 +673,12 @@ private fun PasoResultado(
                 }
             }
 
+            if (estado.senServidor) item {
+                Text(
+                    "As fotos asignadas gárdanse cifradas e enviaranse ao conectar co servidor.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
             items(semQr, key = { it.clave }) { resultado ->
                 FilaSenQr(
                     resultado = resultado, animar = animar,
@@ -696,7 +721,7 @@ private fun PasoResultado(
                                 .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            MiniaturaServidor(resultado, 40.dp, onClick = { urlFoto(resultado)?.let { fotoAmpliada = it } })
+                            MiniaturaResultado(resultado, 40.dp, onClick = { urlFoto(resultado)?.let { fotoAmpliada = it } })
                             Spacer(Modifier.width(12.dp))
                             Text(resultado.nomeAlumno ?: "", style = MaterialTheme.typography.bodyMedium)
                         }
@@ -732,7 +757,7 @@ private fun FilaSenQr(resultado: ResultadoFoto, animar: Boolean, onAsignar: () -
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MiniaturaServidor(resultado, 72.dp, onClick = onAmpliar)
+        MiniaturaResultado(resultado, 72.dp, onClick = onAmpliar)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (asignada) {
@@ -763,17 +788,16 @@ private fun FilaSenQr(resultado: ResultadoFoto, animar: Boolean, onAsignar: () -
     }
 }
 
-/** URL da foto no servidor: a pendente (sen QR) ou a xa asignada. */
 private fun urlFoto(resultado: ResultadoFoto): String? =
-    if (resultado.pendenteId != null) {
+    resultado.uriLocal?.toString() ?: if (resultado.pendenteId != null) {
         ApiClient.urlImaxePendente(resultado.pendenteId)
     } else {
         resultado.ficheiroId?.let { ApiClient.urlImaxeFicheiro(it) }
     }
 
-/** Miniatura dunha foto subida. Con `onClick`, tocala amplíaa a pantalla completa. */
+/** Miniatura dunha foto procesada. Con `onClick`, tocala amplíaa a pantalla completa. */
 @Composable
-private fun MiniaturaServidor(resultado: ResultadoFoto, tamano: Dp, onClick: (() -> Unit)? = null) {
+private fun MiniaturaResultado(resultado: ResultadoFoto, tamano: Dp, onClick: (() -> Unit)? = null) {
     AsyncImage(
         model = urlFoto(resultado),
         contentDescription = if (onClick != null) "Toca para ampliar a foto" else null,
@@ -922,7 +946,7 @@ private fun AsignarAlumnoSheet(
     var busca by rememberSaveable { mutableStateOf("") }
     // Foto ampliada a pantalla completa para ler ben o nome do alumno.
     var ampliada by remember { mutableStateOf(false) }
-    val urlPendente = resultado.pendenteId?.let { ApiClient.urlImaxePendente(it) }
+    val urlPendente = urlFoto(resultado)
     if (ampliada) VisorImaxe(url = urlPendente, onPechar = { ampliada = false })
     val filtrados = remember(busca, alumnos) {
         val q = normalizar(busca)

@@ -47,7 +47,7 @@ import com.notazas.mobil.datos.fotos.lerQr
 import kotlinx.coroutines.delay
 import java.io.ByteArrayOutputStream
 
-private val opcionsQr = BarcodeScannerOptions.Builder()
+internal val opcionsQr = BarcodeScannerOptions.Builder()
     .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
     .build()
 
@@ -232,11 +232,13 @@ internal fun prepararFoto(imaxe: ImageProxy, destino: DestinoFoto, uid: String):
             lector.close()
         }
         if (lerQr(codigos.singleOrNull()?.rawValue, destino.alumnos) != uid) return null
-        return ByteArrayOutputStream().use {
-            check(foto.compress(Bitmap.CompressFormat.JPEG, 88, it))
-            it.toByteArray()
-        }
+        return foto.comoJpeg()
     } finally {
         foto.recycle()
     }
+}
+
+internal fun Bitmap.comoJpeg(): ByteArray = ByteArrayOutputStream().use {
+    check(compress(Bitmap.CompressFormat.JPEG, 88, it))
+    it.toByteArray()
 }

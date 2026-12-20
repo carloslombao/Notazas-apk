@@ -24,7 +24,25 @@ suspend fun reducirImaxe(
     uri: Uri,
     ladoMax: Int = 2500,
     calidade: Int = 85
-): File = withContext(Dispatchers.IO) {
+): File = conImaxeReducida(contexto, uri, ladoMax) { foto ->
+    val cartafol = File(contexto.cacheDir, "traballos").apply { mkdirs() }
+    val destino = File.createTempFile("foto_", ".jpg", cartafol)
+    try {
+        FileOutputStream(destino).use { check(foto.compress(Bitmap.CompressFormat.JPEG, calidade, it)) }
+        destino
+    } catch (e: Exception) {
+        destino.delete()
+        throw e
+    }
+}
+
+/** Permite analizar e cifrar a foto local sen escribir unha copia en claro. */
+internal suspend fun <T> conImaxeReducida(
+    contexto: Context,
+    uri: Uri,
+    ladoMax: Int = 2500,
+    operacion: (Bitmap) -> T
+): T = withContext(Dispatchers.IO) {
     val resolver = contexto.contentResolver
 
     val limites = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -64,13 +82,10 @@ suspend fun reducirImaxe(
         Bitmap.createBitmap(orixinal, 0, 0, orixinal.width, orixinal.height, matriz, true)
     }
 
-    val cartafol = File(contexto.cacheDir, "traballos").apply { mkdirs() }
-    val destino = File.createTempFile("foto_", ".jpg", cartafol)
     try {
-        FileOutputStream(destino).use { transformado.compress(Bitmap.CompressFormat.JPEG, calidade, it) }
+        operacion(transformado)
     } finally {
         if (transformado !== orixinal) transformado.recycle()
         orixinal.recycle()
     }
-    destino
 }

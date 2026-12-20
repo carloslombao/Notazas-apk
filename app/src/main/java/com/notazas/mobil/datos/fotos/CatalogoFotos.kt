@@ -136,6 +136,15 @@ internal data class DatosFoto(
         return nomeMateria == a.materia && grupo == a.grupo
     }
 
+    fun doTraballo(destino: DestinoFoto): Boolean {
+        if (!corresponde(destino.materia) || trimestre != destino.trimestre) return false
+        return when {
+            columnaUid != null && destino.columnaUid != null -> columnaUid == destino.columnaUid
+            columnaId != null && destino.columnaId != null -> columnaId == destino.columnaId
+            else -> traballo == destino.traballo && destino.materia.traballos[trimestre].orEmpty().count { it.nome == traballo } == 1
+        }
+    }
+
     fun resolverAlumno(filas: List<FilaAlumnoGradebook>): Int? =
         if (filas.any { !it.qr_uid.isNullOrBlank() }) filas.singleOrNull { it.qr_uid == qr }?.alumno_id
         else filas.singleOrNull { fila ->

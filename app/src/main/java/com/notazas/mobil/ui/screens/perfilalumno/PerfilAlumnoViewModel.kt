@@ -9,11 +9,11 @@ import com.notazas.mobil.datos.modelos.ActitudeSemanalOut
 import com.notazas.mobil.datos.modelos.AspectoActitudeOut
 import com.notazas.mobil.datos.modelos.PerfilAlumnoOut
 import com.notazas.mobil.datos.rede.ApiClient
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 data class PerfilAlumnoUiState(
+    val fallos: Set<String> = emptySet(),
     val cargando: Boolean = true,
     val erro: String? = null,
     val perfil: PerfilAlumnoOut? = null,
@@ -26,27 +26,41 @@ class PerfilAlumnoViewModel : ViewModel() {
     var estado by mutableStateOf(PerfilAlumnoUiState())
         private set
 
+    private var xeracion = 0
+
     fun cargar(alumnoId: Int) {
-        estado = estado.copy(cargando = true, erro = null)
+        xeracion++
+        estado = PerfilAlumnoUiState()
+        listOf("Ficha", "Aspectos", "Evolución").forEach { cargarParte(alumnoId, it) }
+    }
+
+    fun cargarParte(id: Int, parte: String) {
+        val n = xeracion
+        estado = estado.copy(fallos = estado.fallos - parte,
+            cargando = estado.cargando || parte == "Ficha", erro = if (parte == "Ficha") null else estado.erro)
         viewModelScope.launch {
             try {
-                val servizo = ApiClient.servizo
-                val perfilDeferred = async { servizo.verPerfilAlumno(alumnoId) }
-                val aspectosDeferred = async { servizo.listarAspectosActitude() }
-                val evolucionDeferred = async { servizo.verEvolucionActitude(alumnoId) }
-
-                val perfil = perfilDeferred.await()
-                val aspectos = aspectosDeferred.await()
-                val evolucion = evolucionDeferred.await()
-
-                estado = estado.copy(
-                    cargando = false,
-                    perfil = perfil,
-                    aspectosActitude = aspectos,
-                    evolucionActitude = evolucion
-                )
-            } catch (e: Exception) {
-                estado = estado.copy(cargando = false, erro = "Non se puido cargar a ficha do alumno.")
+                val api = ApiClient.servizo
+                when (parte) {
+                    "Ficha" -> {
+                        val datos = api.verPerfilAlumno(id)
+                        if (n == xeracion) estado = estado.copy(cargando = false, perfil = datos)
+                    }
+                    "Aspectos" -> {
+                        val datos = api.listarAspectosActitude()
+                        if (n == xeracion) estado = estado.copy(aspectosActitude = datos)
+                    }
+                    "Evolución" -> {
+                        val datos = api.verEvolucionActitude(id)
+                        if (n == xeracion) estado = estado.copy(evolucionActitude = datos)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (n == xeracion) estado = estado.copy(fallos = estado.fallos + parte,
+                    cargando = parte != "Ficha" && estado.cargando,
+                    erro = if (parte == "Ficha") "Non se puido cargar a ficha." else estado.erro)
             }
         }
     }

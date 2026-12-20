@@ -185,7 +185,7 @@ fun SubirTraballosScreen(
     }
     viewModel.camara?.let {
         CamaraTraballos(it, viewModel.pendentes, viewModel.gardandoFoto, viewModel.avisoFoto,
-            viewModel::gardarFoto, viewModel::erroCamara, viewModel::pecharCamara)
+            viewModel.feitos, viewModel.ultima, viewModel.local, viewModel::gardarFoto, viewModel::erroCamara, viewModel::pecharCamara)
     }
 
     Column(Modifier.fillMaxSize()) {

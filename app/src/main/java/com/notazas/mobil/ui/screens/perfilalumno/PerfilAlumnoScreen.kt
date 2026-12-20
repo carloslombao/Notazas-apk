@@ -85,6 +85,11 @@ fun PerfilAlumnoScreen(
             )
         }
 
+        estado.fallos.forEach { parte ->
+            androidx.compose.material3.TextButton(onClick = { viewModel.cargarParte(alumnoId, parte) }) {
+                Text("$parte sen cargar · Reintentar")
+            }
+        }
         when {
             estado.cargando -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

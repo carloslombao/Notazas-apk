@@ -100,6 +100,9 @@ interface NotazasApiService {
     suspend fun semanaGrupo(@Path("id") id: Int, @Path("trimestre") trimestre: Int,
         @Path("semana") semana: Int): List<ActitudeSemanalOut>
 
+    @GET("traballos/cobertura/{columna}")
+    suspend fun cobertura(@Path("columna") columna: Int): List<String>
+
     @GET("traballos/recibo/{columna}/{referencia}")
     suspend fun reciboFoto(@Path("columna") columna: Int, @Path("referencia") referencia: String): FicheiroSubidoOut?
 

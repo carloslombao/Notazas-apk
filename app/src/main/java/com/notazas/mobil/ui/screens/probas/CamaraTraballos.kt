@@ -18,6 +18,9 @@ import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,7 +68,10 @@ internal fun CamaraTraballos(
     pendentes: Int,
     gardando: Boolean,
     aviso: String?,
-    onFoto: (ImageProxy, String) -> Unit,
+    feitos: Set<String>,
+    ultima: RevisionFoto?,
+    local: Boolean,
+    onFoto: (ImageProxy, String, Boolean) -> Unit,
     onErro: () -> Unit,
     onPechar: () -> Unit
 ) {
@@ -169,8 +175,40 @@ internal fun CamaraTraballos(
             delay(700)
             lectura = null
         }
-        val actual = lectura
-        val estado = if (ocupada) "Gardando…" else actual?.let { destino.alumnos.getValue(it.uid) } ?: mensaxe
+        var verLista by remember { mutableStateOf(false) }
+        var revisar by remember { mutableStateOf(false) }
+        var repetir by remember(ultima) { mutableStateOf(false) }
+        val faltan = destino.alumnos.filterKeys { it !in feitos }
+        if (verLista) AlertDialog(
+            onDismissRequest = { verLista = false },
+            title = { Text("${feitos.size} de ${destino.alumnos.size} · faltan ${faltan.size}") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (local) Text("Reconto local. Pode haber máis fotos no servidor.")
+                    if (faltan.isEmpty()) Text("Todo o grupo ten foto.")
+                    faltan.toList().sortedBy { it.second }.forEach { (qr, nome) ->
+                        Text(if (destino.alumnos.values.count { it == nome } > 1) "$nome · ${qr.takeLast(4)}" else nome)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { verLista = false }) { Text("Volver") } }
+        )
+        if (revisar && ultima != null) AlertDialog(
+            onDismissRequest = { revisar = false },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(ultima.datos.alumno, fontWeight = FontWeight.Bold)
+                    AsyncImage(model = ultima.jpeg, contentDescription = "Última foto",
+                        modifier = Modifier.fillMaxWidth().height(240.dp))
+                    Text("Se xa comezou o envío, conservaranse as dúas fotos. Podes borrar a anterior no caderno.")
+                }
+            },
+            dismissButton = { TextButton(onClick = { revisar = false }) { Text("Volver") } },
+            confirmButton = { TextButton(onClick = { revisar = false; lectura = null; repetir = true }) { Text("Repetir foto") } }
+        )
+        val actual = lectura?.takeIf { !repetir || it.uid == ultima?.datos?.qr }
+        val estado = if (ocupada) "Gardando…" else if (repetir) "Repetir · ${ultima?.datos?.alumno}"
+            else actual?.let { destino.alumnos.getValue(it.uid) } ?: mensaxe
         val envio = listOfNotNull(aviso, "Pendentes de envío: $pendentes").joinToString(" · ")
         val placa = Color.Black.copy(alpha = 0.66f)
         val forma = RoundedCornerShape(16.dp)
@@ -184,6 +222,17 @@ internal fun CamaraTraballos(
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
                         Text(destino.traballo, texto, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    TextButton(onClick = { verLista = true }, enabled = !ocupada,
+                        colors = ButtonDefaults.textButtonColors(containerColor = placa)) {
+                        Text("${feitos.size}/${destino.alumnos.size} · faltan ${faltan.size}" + if (local) " *" else "",
+                            maxLines = 1, color = Color.White)
+                    }
+                    if (ultima != null) {
+                        TextButton(onClick = { if (repetir) repetir = false else revisar = true }, enabled = !ocupada,
+                            colors = ButtonDefaults.textButtonColors(containerColor = placa)) {
+                            Text(if (repetir) "Cancelar" else "Última", color = Color.White)
+                        }
                     }
                     if (horizontal) {
                         TextButton(
@@ -253,7 +302,7 @@ internal fun CamaraTraballos(
                                 try {
                                     controlador.takePicture(executor, object : ImageCapture.OnImageCapturedCallback() {
                                         override fun onCaptureSuccess(image: ImageProxy) {
-                                            onFoto(image, seleccion.uid)
+                                            onFoto(image, seleccion.uid, repetir)
                                             disparando = false
                                         }
                                         override fun onError(exception: ImageCaptureException) {

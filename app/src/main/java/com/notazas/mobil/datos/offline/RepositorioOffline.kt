@@ -65,6 +65,7 @@ private suspend fun sincronizarAsignacions(contexto: Context, soPendentes: Boole
     val credenciais = CredenciaisRemotas.cargar()
     val persoal = credenciais?.nextcloudPersoal
     if (credenciais == null || persoal == null) {
+        EstadoEnvios.rexistrar(contexto, credenciais?.contaFotos, "BoxAbalar", "Revisa a configuración de BoxAbalar.")
         return ResultadoSincronizacion(
             totalPendentes = pendentesIds.size, sincronizadas = 0,
             erros = listOf("Non hai BoxAbalar persoal configurado — configúrao na web e volve escanear o QR")
@@ -94,6 +95,8 @@ private suspend fun sincronizarAsignacions(contexto: Context, soPendentes: Boole
             erros.add("${entrada.snapshot.materia} ${entrada.snapshot.grupo_letra}: ${e.message ?: e.javaClass.simpleName}")
         }
     }
+    if (ok > 0) EstadoEnvios.rexistrar(contexto, credenciais.contaFotos, "BoxAbalar")
+    if (erros.isNotEmpty()) EstadoEnvios.rexistrar(contexto, credenciais.contaFotos, "BoxAbalar", "Quedan materias por sincronizar. Revisa o detalle.")
     return ResultadoSincronizacion(pendentesIds.size, ok, erros)
 }
 

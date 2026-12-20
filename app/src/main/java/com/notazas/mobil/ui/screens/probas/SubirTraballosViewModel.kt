@@ -287,6 +287,31 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // A selección queda fixada durante todo o varrido.
+    internal var ultima by mutableStateOf<RevisionFoto?>(null)
+        private set
+    internal var feitos by mutableStateOf(emptySet<String>())
+        private set
+    internal var local by mutableStateOf(true)
+        private set
+
+    private fun contar(destino: DestinoFoto) {
+        viewModelScope.launch {
+            val remotas = destino.columnaId?.takeIf { !estado.senServidor && it > 0 }?.let {
+                try { ApiClient.servizo.cobertura(it).toSet() }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+            }
+            if (camara !== destino || SesionLocal.cargar()?.contaFotos != destino.conta) return@launch
+            val lista = withContext(Dispatchers.IO) {
+                runCatching { AlmacenFotos(getApplication(), destino.conta).cobertura(destino, remotas) }.getOrNull()
+            }
+            if (camara === destino && lista != null) {
+                feitos = feitos + lista
+                local = remotas == null
+            }
+        }
+    }
+
     fun abrirCamara() {
         val materia = estado.asignacionSeleccionada ?: return
         val trimestre = estado.trimestreSeleccionado ?: return
@@ -315,12 +340,17 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                 check(datos.alumnos.isNotEmpty())
                 check(estado.columnaSeleccionada == traballo && estado.asignacionSeleccionada == materia &&
                     estado.trimestreSeleccionado == trimestre && sesion == SesionLocal.cargar())
+                feitos = emptySet()
+                local = true
+                ultima = null
+                avisoFoto = null
                 camara = if (estado.senServidor) {
                     datos.destinoLocal(conta, trimestre.nome, traballo.id)
                 } else {
                     val uid = datos.traballos[trimestre.nome]?.singleOrNull { it.nome == traballo.nome }?.uid
                     DestinoFoto(conta, datos, trimestre.nome, traballo.nome, traballo.id, uid)
                 }
+                camara?.let(::contar)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -332,16 +362,16 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun pecharCamara() {
-        if (!gardandoFoto) camara = null
+        if (!gardandoFoto) { camara = null; ultima = null }
     }
 
     fun erroCamara() {
         avisoFoto = "Fallou a captura. Téntao de novo."
     }
 
-    fun gardarFoto(imaxe: ImageProxy, uid: String) {
+    fun gardarFoto(imaxe: ImageProxy, uid: String, repetir: Boolean) {
         val destino = camara
-        if (destino == null || gardandoFoto) {
+        if (destino == null || gardandoFoto || (repetir && ultima?.datos?.qr != uid)) {
             imaxe.close()
             return
         }
@@ -349,13 +379,26 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
         avisoFoto = null
         viewModelScope.launch {
             try {
-                avisoFoto = withContext(NonCancellable + Dispatchers.IO) {
+                val anterior = ultima?.ficheiro?.takeIf { repetir }
+                val foto = withContext(NonCancellable + Dispatchers.IO) {
                     val jpeg = prepararFoto(imaxe, destino, uid)
-                        ?: return@withContext "QR distinto ou ilexible. Repite a foto."
+                        ?: return@withContext null
                     val app = getApplication<Application>()
-                    AlmacenFotos(app, destino.conta).gardar(destino.metadatos(uid), jpeg)
+                    check(SesionLocal.cargar()?.contaFotos == destino.conta)
+                    val datos = destino.metadatos(uid)
+                    val f = EnvioFotos.gardarCaptura(AlmacenFotos(app, destino.conta), datos, jpeg, anterior)
                     runCatching { EnvioFotos.programar(app) }
-                    "Gardada · ${destino.alumnos.getValue(uid)}"
+                    RevisionFoto(f, datos, jpeg)
+                }
+                if (foto == null) avisoFoto = "QR distinto ou ilexible. Repite a foto."
+                else {
+                    feitos = feitos + uid
+                    ultima = foto
+                    avisoFoto = when {
+                        anterior == null -> "Gardada · ${foto.datos.alumno}"
+                        anterior == foto.ficheiro -> "Foto substituída"
+                        else -> "Gardadas as dúas. Revisa a anterior no caderno."
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -492,7 +535,7 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                             temporais += ficheiro
                             MultipartBody.Part.createFormData(
                                 "ficheiros",
-                                "foto_${feitas + i + 1}.jpg",
+                                "mobil-${withContext(Dispatchers.IO) { UUID.nameUUIDFromBytes(ficheiro.readBytes()) }}.jpg",
                                 ficheiro.asRequestBody("image/jpeg".toMediaType())
                             )
                         }

@@ -139,7 +139,8 @@ fun AxustesScreen(usuario: UsuarioSelector, onPecharSesion: () -> Unit) {
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)
         ) {
             Column(Modifier.padding(16.dp)) {
-                Text("Sincronización con BoxAbalar", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+                Text("Centro de sincronización", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+                PanelEnvios(sincronizando)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     if (pendentes == 0) {
@@ -158,6 +159,7 @@ fun AxustesScreen(usuario: UsuarioSelector, onPecharSesion: () -> Unit) {
                         sincronizando = true
                         mensaxeSincronizacion = null
                         ambito.launch {
+                            com.notazas.mobil.datos.fotos.EnvioFotos.programar(contexto)
                             val resultado = sincronizarTodo(contexto)
                             mensaxeSincronizacion = resultado.mensaxe
                             actualizarPendentes()

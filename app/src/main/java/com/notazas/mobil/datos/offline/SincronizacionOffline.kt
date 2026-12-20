@@ -58,12 +58,15 @@ private suspend fun sincronizarTodoInterno(contexto: Context): ResultadoSincroni
     partes.add("BoxAbalar: ${boxAbalar.mensaxe}")
     if (!boxAbalar.todoOk) todoOk = false
 
+    val contaInicial = SesionLocal.cargar()?.contaFotos
     val servidor = try {
         ApiClient.servizo.sincronizarServidor()
     } catch (e: Exception) {
         Log.i(TAG, "Sen servidor Notazas accesible (ou sen sesión): só BoxAbalar", e)
         null
     }
+    EstadoEnvios.rexistrar(contexto, contaInicial, "Servidor",
+        if (servidor?.ok == true) null else "Servidor sen confirmar. Comproba a conexión co colexio.")
     if (servidor != null) {
         partes.add("Servidor: ${servidor.mensaxe}")
         if (!servidor.ok) todoOk = false
@@ -107,7 +110,7 @@ suspend fun prepararParaForaDoColexio(contexto: Context): ResultadoPreparacion {
 
         // Non se pisan as asignacións con cambios locais aínda sen subir a
         // BoxAbalar: se non, perderíase ese traballo feito sen conexión.
-        check(sesion != null && sesion == SesionLocal.cargar() && sesion.servidor == ApiClient.servidorActual())
+        check(sesion != null && sesion == SesionLocal.cargar() && sesion.servidor.trimEnd('/') == ApiClient.servidorActual()?.trimEnd('/'))
         asignacions.forEach { CacheOffline.importar(contexto, it, sesion.contaFotos) }
         CacheOffline.gardarCentro(contexto, centro, sesion.contaFotos)
         CacheOffline.gardarAspectos(contexto, aspectos, sesion.contaFotos)

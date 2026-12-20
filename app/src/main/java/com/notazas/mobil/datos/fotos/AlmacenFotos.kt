@@ -67,6 +67,7 @@ internal class AlmacenFotos(private val contexto: Context, conta: String) {
     fun resolver(ficheiro: File, xaRecibida: Boolean) {
         check(ficheiro.parentFile == raiz && precisaRevision(ficheiro))
         if (xaRecibida) {
+            anotar(lerDatos(ficheiro))
             check(ficheiro.delete())
         } else {
             val (datos, jpeg) = ler(ficheiro)
@@ -82,6 +83,33 @@ internal class AlmacenFotos(private val contexto: Context, conta: String) {
             fluxo.write(jpeg)
         }
         return destino
+    }
+
+    fun lerDatos(ficheiro: File): DatosFoto =
+        DataInputStream(cifrado(ficheiro).openFileInput()).use { Json.decodeFromString<DatosFoto>(it.readUTF()) }
+
+    private fun resumo(datos: DatosFoto): File {
+        val clave = listOf(datos.ano, datos.grupo, datos.nomeMateria, datos.trimestre,
+            datos.columnaUid ?: datos.columnaId ?: datos.traballo).joinToString("|")
+        return File(raiz, "cobertura-${UUID.nameUUIDFromBytes(clave.toByteArray())}")
+    }
+
+    private fun enviadas(datos: DatosFoto): Set<String> = runCatching {
+        cifrado(resumo(datos)).openFileInput().bufferedReader().use { Json.decodeFromString<Set<String>>(it.readText()) }
+    }.getOrDefault(emptySet())
+
+    fun anotar(datos: DatosFoto, lista: Set<String>? = null) = synchronized(AlmacenFotos::class.java) {
+        val novos = lista ?: (enviadas(datos) + datos.qr)
+        escribir(resumo(datos)) { it.write(Json.encodeToString(novos).toByteArray()) }
+    }
+
+    fun cobertura(destino: DestinoFoto, remotas: Set<String>?): Set<String> {
+        val modelo = destino.metadatos(destino.alumnos.keys.first())
+        if (remotas != null) anotar(modelo, remotas)
+        val locais = pendentes().mapNotNull { f ->
+            runCatching { lerDatos(f) }.getOrNull()?.takeIf { it.doTraballo(destino) }?.qr
+        }
+        return (enviadas(modelo) + locais).intersect(destino.alumnos.keys)
     }
 
     fun ler(ficheiro: File): Pair<DatosFoto, ByteArray> =

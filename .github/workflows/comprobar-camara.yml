@@ -1,4 +1,4 @@
-name: Comprobar cámara horizontal
+name: Probas de aula e cámara
 on:
   push:
     branches: [codex/melloras-aula]
@@ -19,4 +19,32 @@ jobs:
       - name: Usar a réplica de Maven Central de Google nesta comprobación
         run: |
           sed -i '/^        mavenCentral()/i\        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }' settings.gradle.kts
-      - run: bash gradlew testDebugUnitTest compileReleaseKotlin assembleDebug assembleDebugAndroidTest --console=plain -Dorg.gradle.jvmargs=-Xmx4g
+      - name: Preparar emulador Android
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          sudo setfacl -m u:$(whoami):rw /dev/kvm || sudo chown $(whoami) /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "system-images;android-34;default;x86_64"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n Proba -p "$ANDROID_AVD_HOME/Proba.avd" -k "system-images;android-34;default;x86_64" --force
+          test -f "$ANDROID_AVD_HOME/Proba.avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/Proba.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/Proba.ini"
+          emulator -list-avds
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd Proba -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -memory 2048 -cores 2 > /tmp/emu.log 2>&1 &
+          sleep 6
+          kill -0 $! || { tail -45 /tmp/emu.log; exit 1; }
+          bash gradlew assembleDebug assembleDebugAndroidTest testDebugUnitTest compileReleaseKotlin --console=plain -Dorg.gradle.jvmargs=-Xmx4g
+          timeout 40 adb wait-for-device || { tail -40 /tmp/emu.log; exit 1; }
+          for i in {1..100}; do
+            if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+            sleep 2
+          done
+          adb shell input keyevent 82
+          adb shell wm size 1080x1920
+          adb shell wm density 320
+          sleep 4
+          adb install -t app/build/outputs/apk/debug/app-debug.apk
+          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell am instrument -w -e class com.notazas.mobil.ui.screens.probas.MarcoCamaraTest com.notazas.mobil.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/proba.log
+          grep -q 'OK (' /tmp/proba.log

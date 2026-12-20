@@ -99,6 +99,26 @@ internal fun CentroFotos.propias(sesion: SesionGardada, acceso: CredenciaisRemot
     }
 }
 
+internal fun CentroFotos.verificarAccesoAntigo(
+    sesion: SesionGardada, acceso: CredenciaisRemotasGardadas, catalogo: List<MateriaFotos>
+): CredenciaisRemotasGardadas? {
+    if (acceso.contaFotos != null || sesion.usuario.id <= 0) return null
+    val usuario = acceso.nextcloudPersoal?.usuario?.takeIf { it.isNotBlank() } ?: return null
+    val docente = usuarios.singleOrNull { it.nextcloud_persoal?.usuario_nextcloud == usuario } ?: return null
+    if (!docente.activo || docente.nome != sesion.usuario.nome || docente.apelidos != sesion.usuario.apelidos ||
+        docente.email.isNullOrBlank()) return null
+    val propias = propias(sesion, acceso) ?: return null
+    val coincide = propias.any { a ->
+        val local = catalogo.singleOrNull { it.ano == a.ano_academico && it.asignacion.esMina &&
+            it.asignacion.materia == a.materia && it.asignacion.grupo == a.grupo } ?: return@any false
+        val grupo = cursos.singleOrNull { it.nome == a.curso_nome && it.ano_academico == a.ano_academico }
+            ?.grupos?.singleOrNull { it.letra == a.grupo_letra }
+        grupo?.alumnado.orEmpty().any { it.activo && it.qr_uid.isNotBlank() &&
+            local.alumnos[it.qr_uid] == "${it.nome} ${it.apelidos}".trim() }
+    }
+    return if (coincide) acceso.copy(contaFotos = sesion.contaFotos, emailDocente = docente.email) else null
+}
+
 /** A falta dun ficheiro persoal non debe impedir refrescar os QR do grupo.
  * Os ids negativos só identifican materias na pantalla local. */
 internal suspend fun CentroFotos.descargarMaterias(
@@ -154,7 +174,8 @@ internal suspend fun catalogoSenServidor(contexto: Context, conta: String): Cata
             nova.alumnos.isNotEmpty() && gardado.none { it.ano == nova.ano &&
                 it.asignacion.materia == nova.asignacion.materia && it.asignacion.grupo == nova.asignacion.grupo }
         }, false)
-        val acceso = tentarLectura { CredenciaisRemotas.cargar() } ?: return@withContext local
+        val acceso = tentarLectura { CredenciaisRemotas.cargar() ?: CredenciaisRemotas.recuperarAccesoAntigo(sesion) }
+            ?: return@withContext local
         if (acceso.contaFotos != null && acceso.contaFotos != conta) return@withContext local
 
         val centro = tentarLectura {

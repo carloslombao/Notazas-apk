@@ -174,7 +174,9 @@ private suspend fun recuperarDeBox(c: Context, conta: String, soSeBaleiro: Boole
     try {
         val sesion = SesionLocal.cargar() ?: return@withLock
         if (sesion.contaFotos != conta) return@withLock
-        val acceso = CredenciaisRemotas.cargar() ?: return@withLock
+        val acceso = CredenciaisRemotas.cargar() ?: CredenciaisRemotas.recuperarAccesoAntigo(sesion)
+            ?: return@withLock
+        CacheOffline.recuperarAnteriores(c)
         val persoal = acceso.nextcloudPersoal ?: return@withLock
         if (acceso.contaFotos != conta) return@withLock
         val cliente = WebDavClient(acceso.urlServidorCentro, acceso.usuarioCentro, acceso.tokenCentro)
@@ -236,7 +238,8 @@ internal suspend fun recuperarMateriasBox(c: Context, sesion: SesionGardada, acc
  * versión local ata que se sincronice.
  */
 suspend fun actualizarCacheOfflineDirectoDeBoxAbalar(contexto: Context): Boolean {
-    val credenciais = CredenciaisRemotas.cargar() ?: return false
+    val sesion = SesionLocal.cargar() ?: return false
+    val credenciais = CredenciaisRemotas.cargar() ?: CredenciaisRemotas.recuperarAccesoAntigo(sesion) ?: return false
     val conta = credenciais.contaFotos ?: return false
     val persoal = credenciais.nextcloudPersoal
     CacheOffline.recuperarAnteriores(contexto)

@@ -2,6 +2,12 @@ package com.notazas.mobil.datos.local
 
 import android.content.Context
 import com.notazas.mobil.datos.fotos.contaFotos
+import com.notazas.mobil.datos.fotos.AlmacenFotos
+import com.notazas.mobil.datos.fotos.CentroFotos
+import com.notazas.mobil.datos.fotos.verificarAccesoAntigo
+import com.notazas.mobil.datos.offline.FernetCifrado
+import com.notazas.mobil.datos.offline.WebDavClient
+import kotlinx.serialization.json.Json
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -108,10 +114,36 @@ object CredenciaisRemotas {
         val propias = prefs(conta)
         val p = if (propias.contains(Claves.CONTA_FOTOS)) propias else prefs(null)
         if (p.getString(Claves.CONTA_FOTOS, null) != conta) return@withContext null
-        val urlCentro = p.getString(Claves.URL_SERVIDOR_CENTRO, null) ?: return@withContext null
-        val usuarioCentro = p.getString(Claves.USUARIO_CENTRO, null) ?: return@withContext null
-        val tokenCentro = p.getString(Claves.TOKEN_CENTRO, null) ?: return@withContext null
-        val fieldKey = p.getString(Claves.FIELD_KEY, null) ?: return@withContext null
+        ler(p)
+    }
+
+    /** Os primeiros QR de aprovisionamento non incluían a clave de conta.
+     * Só recuperar se o centro e o catálogo privado desta sesión concordan. */
+    internal suspend fun recuperarAccesoAntigo(sesion: SesionGardada) = withContext(Dispatchers.IO) {
+        if (sesion.usuario.id <= 0 || sesion != SesionLocal.cargar()) return@withContext null
+        val p = prefs(null)
+        if (p.contains(Claves.CONTA_FOTOS)) return@withContext null
+        val antigo = ler(p) ?: return@withContext null
+        val catalogo = AlmacenFotos(appContext, sesion.contaFotos).lerCatalogo()
+        if (catalogo.isEmpty() || antigo.nextcloudPersoal == null) return@withContext null
+        val cliente = WebDavClient(antigo.urlServidorCentro, antigo.usuarioCentro, antigo.tokenCentro)
+        val ficheiro = cliente.ler("/Notazas/centro.json") ?: return@withContext null
+        val centro = Json { ignoreUnknownKeys = true }.decodeFromString<CentroFotos>(
+            FernetCifrado.descifrar(ficheiro, antigo.notazasFieldKey))
+        val propio = centro.verificarAccesoAntigo(sesion, antigo, catalogo) ?: return@withContext null
+        if (sesion != SesionLocal.cargar() || cargar() != null) return@withContext null
+        gardar(propio)
+        // Vincular tamén o rexistro antigo, para que non poida migrar a outra conta.
+        p.edit().putString(Claves.CONTA_FOTOS, sesion.contaFotos)
+            .putString(Claves.EMAIL_DOCENTE, propio.emailDocente).commit()
+        propio
+    }
+
+    private fun ler(p: SharedPreferences): CredenciaisRemotasGardadas? {
+        val urlCentro = p.getString(Claves.URL_SERVIDOR_CENTRO, null) ?: return null
+        val usuarioCentro = p.getString(Claves.USUARIO_CENTRO, null) ?: return null
+        val tokenCentro = p.getString(Claves.TOKEN_CENTRO, null) ?: return null
+        val fieldKey = p.getString(Claves.FIELD_KEY, null) ?: return null
 
         val persoal = p.getString(Claves.PERSOAL_URL, null)?.let { url ->
             val usuarioPersoal = p.getString(Claves.PERSOAL_USUARIO, null)
@@ -121,7 +153,7 @@ object CredenciaisRemotas {
             } else null
         }
 
-        CredenciaisRemotasGardadas(
+        return CredenciaisRemotasGardadas(
             urlCentro, usuarioCentro, tokenCentro, fieldKey, persoal,
             p.getString(Claves.CONTA_FOTOS, null), p.getString(Claves.EMAIL_DOCENTE, null)
         )

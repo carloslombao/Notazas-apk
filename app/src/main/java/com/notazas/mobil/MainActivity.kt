@@ -38,6 +38,7 @@ class MainActivity : FragmentActivity() {
                 // ignorado a propósito
             }
             try {
+                com.notazas.mobil.datos.offline.CacheOffline.recuperarAnteriores(applicationContext)
                 sincronizarPendentes(applicationContext)
             } catch (e: Exception) {
                 // ignorado a propósito — náda que facer se non hai conexión

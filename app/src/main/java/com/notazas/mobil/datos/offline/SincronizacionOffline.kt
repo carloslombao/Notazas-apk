@@ -3,6 +3,16 @@ package com.notazas.mobil.datos.offline
 import android.content.Context
 import android.util.Log
 import com.notazas.mobil.datos.fotos.AlmacenFotos
+import com.notazas.mobil.datos.fotos.CentroFotos
+import com.notazas.mobil.datos.fotos.propias
+import com.notazas.mobil.datos.local.SesionGardada
+import com.notazas.mobil.datos.local.CredenciaisRemotasGardadas
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import com.notazas.mobil.datos.fotos.catalogoFotos
 import com.notazas.mobil.datos.fotos.contaFotos
 import com.notazas.mobil.datos.local.SesionLocal
@@ -50,7 +60,10 @@ private suspend fun sincronizarTodoInterno(contexto: Context): ResultadoSincroni
     var todoOk = true
 
     val boxAbalar = try {
-        sincronizarTodasConBoxAbalar(contexto)
+        val materias = materiasSenServidor(contexto)
+        if (materias.isEmpty()) ResultadoSincronizacion(1, 0,
+            listOf("Non se atoparon materias verificadas. Revisa o acceso a BoxAbalar ou conecta co colexio."))
+        else sincronizarTodasConBoxAbalar(contexto)
     } catch (e: Exception) {
         Log.w(TAG, "Erro sincronizando con BoxAbalar", e)
         ResultadoSincronizacion(1, 0, listOf(e.message ?: e.javaClass.simpleName))
@@ -103,17 +116,24 @@ sealed class ResultadoPreparacion {
  */
 suspend fun prepararParaForaDoColexio(contexto: Context): ResultadoPreparacion {
     return try {
-        val sesion = SesionLocal.cargar()
-        val asignacions = ApiClient.servizo.verCacheAsignacions()
-        val centro = ApiClient.servizo.verCacheCentro()
-        val aspectos = ApiClient.servizo.listarAspectosActitude()
-
-        // Non se pisan as asignacións con cambios locais aínda sen subir a
-        // BoxAbalar: se non, perderíase ese traballo feito sen conexión.
-        check(sesion != null && sesion == SesionLocal.cargar() && sesion.servidor.trimEnd('/') == ApiClient.servidorActual()?.trimEnd('/'))
-        asignacions.forEach { CacheOffline.importar(contexto, it, sesion.contaFotos) }
+        val sesion = checkNotNull(SesionLocal.cargar())
+        // Ao arrincar, a UI pode non ter restaurado aínda a URL e o token.
+        val api = ApiClient.paraFotos(sesion)
+        val asignacions = api.verCacheAsignacions()
+        check(sesion == SesionLocal.cargar())
+        var fallos = 0
+        for (entrada in asignacions) {
+            try {
+                CacheOffline.importar(contexto, entrada, sesion.contaFotos)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                fallos++
+            }
+        }
+        val centro = api.verCacheCentro()
         CacheOffline.gardarCentro(contexto, centro, sesion.contaFotos)
-        CacheOffline.gardarAspectos(contexto, aspectos, sesion.contaFotos)
+        CacheOffline.gardarAspectos(contexto, api.listarAspectosActitude(), sesion.contaFotos)
         if (sesion == SesionLocal.cargar()) {
             withContext(Dispatchers.IO) {
                 try {
@@ -125,11 +145,82 @@ suspend fun prepararParaForaDoColexio(contexto: Context): ResultadoPreparacion {
             }
         }
 
-        ResultadoPreparacion.Ok(asignacions.size)
+        if (fallos == 0) ResultadoPreparacion.Ok(asignacions.size)
+        else ResultadoPreparacion.Erro("Quedaron $fallos materias por recuperar.")
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         ResultadoPreparacion.Erro(
             "Non se puido preparar: ${e.message ?: "erro descoñecido"}. Tes que estar conectado a un servidor Notazas (cole ou casa) e ter configurado o teu BoxAbalar persoal."
         )
+    }
+}
+
+private val recuperando = Mutex()
+
+/** Primeiro o disco, mesmo en modo avión. Se non hai copias, agardar pola
+ * reconstrución de BoxAbalar antes de declarar baleiro o caderno. */
+suspend fun materiasSenServidor(c: Context): List<CacheAsignacionEntrada> = withContext(Dispatchers.IO) {
+    val conta = SesionLocal.cargar()?.contaFotos ?: return@withContext emptyList()
+    CacheOffline.recuperarAnteriores(c)
+    val locais = CacheOffline.listarAsignacionsCacheadas(c)
+    if (locais.isEmpty()) recuperarDeBox(c, conta, soSeBaleiro = true)
+    if (SesionLocal.cargar()?.contaFotos != conta) emptyList()
+    else locais.ifEmpty { CacheOffline.listarAsignacionsCacheadas(c) }
+}
+
+private suspend fun recuperarDeBox(c: Context, conta: String, soSeBaleiro: Boolean = false) = recuperando.withLock {
+    if (soSeBaleiro && CacheOffline.listarAsignacionsCacheadas(c).isNotEmpty()) return@withLock
+    try {
+        val sesion = SesionLocal.cargar() ?: return@withLock
+        if (sesion.contaFotos != conta) return@withLock
+        val acceso = CredenciaisRemotas.cargar() ?: CredenciaisRemotas.recuperarAccesoAntigo(sesion)
+            ?: return@withLock
+        CacheOffline.recuperarAnteriores(c)
+        val persoal = acceso.nextcloudPersoal ?: return@withLock
+        if (acceso.contaFotos != conta) return@withLock
+        val cliente = WebDavClient(acceso.urlServidorCentro, acceso.usuarioCentro, acceso.tokenCentro)
+        val cifrado = cliente.ler("/Notazas/centro.json") ?: return@withLock
+        val centro = json.decodeFromString<CentroFotos>(FernetCifrado.descifrar(cifrado, acceso.notazasFieldKey))
+        val web = WebDavClient(persoal.urlServidor, persoal.usuario, persoal.token)
+        recuperarMateriasBox(c, sesion, acceso, centro) { ruta ->
+            web.ler(ruta)?.let { json.decodeFromString<SnapshotAsignacion>(FernetCifrado.descifrar(it, acceso.notazasFieldKey)) }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        Log.w(TAG, "Non se puido recuperar o índice de BoxAbalar")
+    }
+    Unit
+}
+
+internal suspend fun recuperarMateriasBox(c: Context, sesion: SesionGardada, acceso: CredenciaisRemotasGardadas,
+    centro: CentroFotos, descargar: suspend (String) -> SnapshotAsignacion?) {
+    val conta = sesion.contaFotos
+    if (acceso.contaFotos != conta || SesionLocal.cargar() != sesion) return
+    val usuario = acceso.nextcloudPersoal?.usuario ?: return
+    val propias = centro.propias(sesion, acceso) ?: return
+    if (propias.isEmpty()) return
+    val filtrado = SnapshotCentro(cursos = centro.cursos, modificado_en = centro.modificado_en)
+    CacheOffline.gardarCentro(c, CacheCentroResposta("/Notazas/centro.json", filtrado), conta)
+    val locais = CacheOffline.listarAsignacionsCacheadas(c).map { it.ruta_webdav }.toSet()
+    val unicas = propias.groupBy { it.ruta(usuario) }.filter { (ruta, lista) -> lista.size == 1 && ruta !in locais }
+    for (lote in unicas.entries.chunked(3)) coroutineScope {
+        lote.map { (ruta, lista) ->
+            async {
+                try {
+                    val a = lista.single()
+                    val s = descargar(ruta) ?: return@async
+                    if (!a.corresponde(s) || s.profesor_email.isNullOrBlank() ||
+                        !s.profesor_email.equals(a.profesor_email, true) || SesionLocal.cargar() != sesion) return@async
+                    CacheOffline.engadirDeBox(c, conta, ruta, s)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    Log.w(TAG, "Unha materia non se puido recuperar. Continúase coas demais.")
+                }
+            }
+        }.awaitAll()
     }
 }
 
@@ -147,15 +238,19 @@ suspend fun prepararParaForaDoColexio(contexto: Context): ResultadoPreparacion {
  * versión local ata que se sincronice.
  */
 suspend fun actualizarCacheOfflineDirectoDeBoxAbalar(contexto: Context): Boolean {
-    val credenciais = CredenciaisRemotas.cargar() ?: return false
+    val sesion = SesionLocal.cargar() ?: return false
+    val credenciais = CredenciaisRemotas.cargar() ?: CredenciaisRemotas.recuperarAccesoAntigo(sesion) ?: return false
     val conta = credenciais.contaFotos ?: return false
     val persoal = credenciais.nextcloudPersoal
-    var algunhaActualizada = false
+    CacheOffline.recuperarAnteriores(contexto)
+    val anteriores = CacheOffline.listarAsignacionsCacheadas(contexto)
+    recuperarDeBox(contexto, conta)
+    var algunhaActualizada = anteriores.isEmpty() && CacheOffline.listarAsignacionsCacheadas(contexto).isNotEmpty()
 
     if (persoal != null) {
         val pendentes = CacheOffline.listarPendentesIds(contexto)
         val cliente = WebDavClient(persoal.urlServidor, persoal.usuario, persoal.token)
-        for (entrada in CacheOffline.listarAsignacionsCacheadas(contexto)) {
+        for (entrada in anteriores) {
             if (entrada.contaLocal != conta || entrada.asignacion_id in pendentes) continue // non pisar cambios locais sen subir
             try {
                 val remoto = cliente.ler(entrada.ruta_webdav) ?: continue
@@ -163,7 +258,8 @@ suspend fun actualizarCacheOfflineDirectoDeBoxAbalar(contexto: Context): Boolean
                     SnapshotAsignacion.serializer(),
                     FernetCifrado.descifrar(remoto, credenciais.notazasFieldKey)
                 )
-                if (snapshotRemoto.modificado_en > entrada.snapshot.modificado_en) {
+                if (snapshotRemoto.modificado_en > entrada.snapshot.modificado_en &&
+                    snapshotRemoto.profesor_email.equals(entrada.snapshot.profesor_email, true)) {
                     check(entrada.snapshot.mesmaMateria(snapshotRemoto))
                     CacheOffline.confirmar(contexto, entrada, snapshotRemoto)
                     algunhaActualizada = true
@@ -175,7 +271,7 @@ suspend fun actualizarCacheOfflineDirectoDeBoxAbalar(contexto: Context): Boolean
     }
 
     val centroActual = CacheOffline.lerCentro(contexto)
-    if (centroActual != null) {
+    if (persoal == null && centroActual != null) {
         try {
             val clienteCentro = WebDavClient(credenciais.urlServidorCentro, credenciais.usuarioCentro, credenciais.tokenCentro)
             val remoto = clienteCentro.ler(centroActual.ruta_webdav)

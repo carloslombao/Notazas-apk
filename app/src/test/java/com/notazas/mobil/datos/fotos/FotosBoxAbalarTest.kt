@@ -45,6 +45,18 @@ class FotosBoxAbalarTest {
             .propias(sesion, acceso)!!.isEmpty())
     }
 
+    @Test fun recuperaAccesoAntigoSoCoCatalogoVerificado() = runBlocking {
+        val materias = centro.descargarMaterias(listOf(materia), emptyList(), emptyList(), "luz") { copia }
+        val novo = centro.verificarAccesoAntigo(sesion, acceso, materias)
+        assertEquals(sesion.contaFotos, novo?.contaFotos)
+        assertEquals(email, novo?.emailDocente)
+        assertNull(centro.verificarAccesoAntigo(sesion, acceso, emptyList()))
+        assertNull(centro.verificarAccesoAntigo(sesion, acceso, listOf(materias.single().copy(alumnos = mapOf("outro" to "Ana Pérez")))))
+        assertNull(centro.verificarAccesoAntigo(sesion.copy(usuario = sesion.usuario.copy(nome = "Outra")), acceso, materias))
+        assertNull(centro.verificarAccesoAntigo(sesion, acceso.copy(contaFotos = "outra"), materias))
+        assertNull(centro.copy(usuarios = centro.usuarios + centro.usuarios).verificarAccesoAntigo(sesion, acceso, materias))
+    }
+
     @Test fun primeiraDescargaEEnvioConIdReal() = runBlocking {
         val materiais = centro.descargarMaterias(listOf(materia), emptyList(), emptyList(), "luz") { ruta ->
             assertEquals("/Notazas/2026-27/5ºB/Ciencias_Sociais_luz.json", ruta)

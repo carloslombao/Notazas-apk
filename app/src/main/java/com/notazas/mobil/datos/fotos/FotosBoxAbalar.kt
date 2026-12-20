@@ -99,6 +99,26 @@ internal fun CentroFotos.propias(sesion: SesionGardada, acceso: CredenciaisRemot
     }
 }
 
+internal fun CentroFotos.verificarAccesoAntigo(
+    sesion: SesionGardada, acceso: CredenciaisRemotasGardadas, catalogo: List<MateriaFotos>
+): CredenciaisRemotasGardadas? {
+    if (acceso.contaFotos != null || sesion.usuario.id <= 0) return null
+    val usuario = acceso.nextcloudPersoal?.usuario?.takeIf { it.isNotBlank() } ?: return null
+    val docente = usuarios.singleOrNull { it.nextcloud_persoal?.usuario_nextcloud == usuario } ?: return null
+    if (!docente.activo || docente.nome != sesion.usuario.nome || docente.apelidos != sesion.usuario.apelidos ||
+        docente.email.isNullOrBlank()) return null
+    val propias = propias(sesion, acceso) ?: return null
+    val coincide = propias.any { a ->
+        val local = catalogo.singleOrNull { it.ano == a.ano_academico && it.asignacion.esMina &&
+            it.asignacion.materia == a.materia && it.asignacion.grupo == a.grupo } ?: return@any false
+        val grupo = cursos.singleOrNull { it.nome == a.curso_nome && it.ano_academico == a.ano_academico }
+            ?.grupos?.singleOrNull { it.letra == a.grupo_letra }
+        grupo?.alumnado.orEmpty().any { it.activo && it.qr_uid.isNotBlank() &&
+            local.alumnos[it.qr_uid] == "${it.nome} ${it.apelidos}".trim() }
+    }
+    return if (coincide) acceso.copy(contaFotos = sesion.contaFotos, emailDocente = docente.email) else null
+}
+
 /** A falta dun ficheiro persoal non debe impedir refrescar os QR do grupo.
  * Os ids negativos só identifican materias na pantalla local. */
 internal suspend fun CentroFotos.descargarMaterias(
@@ -123,7 +143,7 @@ internal suspend fun CentroFotos.descargarMaterias(
             val actual = listOfNotNull(local?.snapshot, remota).maxByOrNull { it.modificado_en }
             val grupo = cursos.singleOrNull { it.nome == a.curso_nome && it.ano_academico == a.ano_academico }
                 ?.grupos?.singleOrNull { it.letra == a.grupo_letra } ?: return@async null
-            val listado = grupo.alumnado.filter { it.activo }.map { SnapshotAlumnoBase(it.nome, it.apelidos) }
+            val listado = grupo.alumnado.filter { it.activo }.map { SnapshotAlumnoBase(it.nome, it.apelidos, qr_uid = it.qr_uid) }
             val materia = SnapshotAsignacion(
                 materia = a.materia, curso_nome = a.curso_nome, grupo_letra = a.grupo_letra,
                 ano_academico = a.ano_academico, alumnado = listado,
@@ -146,8 +166,16 @@ internal suspend fun catalogoSenServidor(contexto: Context, conta: String): Cata
         if (sesion == null || sesion.contaFotos != conta) return@withContext CatalogoCamara(emptyList(), false)
         val almacen = AlmacenFotos(contexto.applicationContext, conta)
         val gardado = tentarLectura { almacen.lerCatalogo() }.orEmpty()
-        val local = CatalogoCamara(gardado, false)
-        val acceso = tentarLectura { CredenciaisRemotas.cargar() } ?: return@withContext local
+        CacheOffline.recuperarAnteriores(contexto)
+        val cache = CacheOffline.listarAsignacionsCacheadas(contexto).filter { it.contaLocal == conta }
+        val doCaderno = CacheOffline.lerCentro(contexto)?.let { catalogoFotos(cache, it.snapshot) }.orEmpty()
+        if (SesionLocal.cargar() != sesion) return@withContext CatalogoCamara(emptyList(), false)
+        val local = CatalogoCamara(gardado + doCaderno.filter { nova ->
+            nova.alumnos.isNotEmpty() && gardado.none { it.ano == nova.ano &&
+                it.asignacion.materia == nova.asignacion.materia && it.asignacion.grupo == nova.asignacion.grupo }
+        }, false)
+        val acceso = tentarLectura { CredenciaisRemotas.cargar() ?: CredenciaisRemotas.recuperarAccesoAntigo(sesion) }
+            ?: return@withContext local
         if (acceso.contaFotos != null && acceso.contaFotos != conta) return@withContext local
 
         val centro = tentarLectura {
@@ -158,7 +186,6 @@ internal suspend fun catalogoSenServidor(contexto: Context, conta: String): Cata
         val propias = centro.propias(sesion, acceso) ?: return@withContext local
         val persoal = acceso.nextcloudPersoal
         val cliente = persoal?.let { WebDavClient(it.urlServidor, it.usuario, it.token) }
-        val cache = tentarLectura { CacheOffline.listarAsignacionsCacheadas(contexto) }.orEmpty()
         val materias = centro.descargarMaterias(propias, gardado, cache, persoal?.usuario) { ruta ->
             cliente?.ler(ruta)?.let { cifrado ->
                 jsonFotos.decodeFromString<SnapshotAsignacion>(FernetCifrado.descifrar(cifrado, acceso.notazasFieldKey))

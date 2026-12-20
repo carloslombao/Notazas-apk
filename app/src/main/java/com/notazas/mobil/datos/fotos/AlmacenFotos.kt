@@ -75,12 +75,13 @@ internal class AlmacenFotos(private val contexto: Context, conta: String) {
         check(marca(ficheiro).delete())
     }
 
-    fun gardar(datos: DatosFoto, jpeg: ByteArray, destino: File = File(raiz, "${UUID.randomUUID()}.foto")) {
+    fun gardar(datos: DatosFoto, jpeg: ByteArray, destino: File = File(raiz, "${UUID.randomUUID()}.foto")): File {
         escribir(destino) {
             val fluxo = DataOutputStream(it)
             fluxo.writeUTF(Json.encodeToString(datos))
             fluxo.write(jpeg)
         }
+        return destino
     }
 
     fun ler(ficheiro: File): Pair<DatosFoto, ByteArray> =

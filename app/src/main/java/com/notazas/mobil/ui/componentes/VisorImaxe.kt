@@ -11,6 +11,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import retrofit2.HttpException
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +47,12 @@ import coil.compose.AsyncImage
  * nome manuscrito dun alumno nunha foto de traballo sen QR.
  */
 @Composable
-fun VisorImaxe(url: String?, onPechar: () -> Unit, descricion: String = "Foto ampliada") {
+fun VisorImaxe(
+    url: String?,
+    onPechar: () -> Unit,
+    descricion: String = "Foto ampliada",
+    onEliminar: (suspend () -> Unit)? = null
+) {
     Dialog(onDismissRequest = onPechar, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         var escala by remember { mutableFloatStateOf(1f) }
         var desprazamento by remember { mutableStateOf(Offset.Zero) }
@@ -85,6 +97,11 @@ fun VisorImaxe(url: String?, onPechar: () -> Unit, descricion: String = "Foto am
                     )
             )
 
+            if (onEliminar != null) {
+                Box(Modifier.align(Alignment.TopStart).padding(12.dp)) {
+                    BotonEliminarFoto(descricion, onEliminar)
+                }
+            }
             IconButton(
                 onClick = onPechar,
                 modifier = Modifier
@@ -105,4 +122,51 @@ fun VisorImaxe(url: String?, onPechar: () -> Unit, descricion: String = "Foto am
             )
         }
     }
+}
+
+@Composable
+internal fun BotonEliminarFoto(descricion: String, onEliminar: suspend () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var confirmar by remember { mutableStateOf(false) }
+    var borrando by remember { mutableStateOf(false) }
+    var erro by remember { mutableStateOf<String?>(null) }
+    IconButton(onClick = { erro = null; confirmar = true },
+        modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.6f))) {
+        Icon(Icons.Filled.Delete, contentDescription = "Eliminar foto", tint = Color.White)
+    }
+    if (confirmar) AlertDialog(
+        onDismissRequest = { if (!borrando) confirmar = false },
+        title = { Text("Eliminar esta foto de Notazas?") },
+        text = {
+            Text(erro ?: "$descricion\n\nEliminarase só esta foto. Conservaranse a nota, as demais fotos e o orixinal da galería.")
+        },
+        confirmButton = {
+            TextButton(enabled = !borrando && erro == null, onClick = {
+                if (borrando) return@TextButton
+                borrando = true
+                scope.launch {
+                    try {
+                        onEliminar()
+                        confirmar = false
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        erro = when ((e as? HttpException)?.code()) {
+                            403 -> "Non tes permiso para eliminar esta foto."
+                            404, 405 -> "Non se atopou a foto ou falta actualizar o servidor de Notazas."
+                            409 -> "A foto cambiou ou está en sincronización. Abre de novo o traballo."
+                            else -> "Non se puido confirmar a eliminación. Revisa a foto no caderno."
+                        }
+                    } finally {
+                        borrando = false
+                    }
+                }
+            }) { Text(if (borrando) "Eliminando…" else "Eliminar", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = {
+            TextButton(enabled = !borrando, onClick = { confirmar = false }) {
+                Text(if (erro == null) "Cancelar" else "Pechar")
+            }
+        }
+    )
 }

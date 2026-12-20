@@ -41,7 +41,7 @@ internal suspend fun <T> conImaxeReducida(
     contexto: Context,
     uri: Uri,
     ladoMax: Int = 2500,
-    operacion: (Bitmap) -> T
+    operacion: suspend (Bitmap) -> T
 ): T = withContext(Dispatchers.IO) {
     val resolver = contexto.contentResolver
 

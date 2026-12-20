@@ -56,7 +56,9 @@ data class ResultadoFoto(
     val nomeAlumno: String?,
     val ficheiroId: Int?,
     val pendenteId: String?,
-    val uriLocal: Uri? = null
+    val uriLocal: Uri? = null,
+    val dataSubida: String? = null,
+    val copiaPendente: File? = null
 )
 
 data class SubirTraballosUiState(
@@ -452,7 +454,9 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun engadirFotos(uris: List<Uri>) {
-        estado = estado.copy(fotos = (estado.fotos + uris).distinct(), erroSubida = null)
+        if (estado.paso != PasoTraballos.FOTOS) return
+        val procesadas = estado.resultados.mapNotNull { it.uriLocal }.toSet()
+        estado = estado.copy(fotos = (estado.fotos + uris).distinct() - procesadas, erroSubida = null)
     }
 
     fun quitarFoto(uri: Uri) {
@@ -503,7 +507,8 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                                 alumnoId = it.alumno_id,
                                 nomeAlumno = it.nome_alumno,
                                 ficheiroId = it.ficheiro_id,
-                                pendenteId = it.pendente_id
+                                pendenteId = it.pendente_id,
+                                dataSubida = it.data_subida
                             )
                         }
                         feitas += tanda.size
@@ -534,6 +539,7 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
     // Unha soa imaxe en memoria. Só se gardan as fotos cun alumno confirmado.
     private suspend fun procesarGaleria(local: GaleriaLocal, lote: List<Uri>) {
         val app = getApplication<Application>()
+        var gardadas = false
         val lector = try { BarcodeScanning.getClient(opcionsQr) } catch (_: Exception) { null }
         try {
             for ((indice, uri) in lote.withIndex()) {
@@ -549,11 +555,13 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                         } catch (_: Exception) {
                             null // Se falla o lector, aínda se pode asignar a man.
                         }
-                        if (alumno != null) gardarGaleria(local, alumno, foto.comoJpeg())
+                        val copia = alumno?.let {
+                            gardarGaleria(local, it, foto.comoJpeg()).also { gardadas = true }
+                        }
                         ResultadoFoto(
                             clave = UUID.randomUUID().toString(), qrAtopado = alumno != null,
                             alumnoId = alumno?.alumno_id, nomeAlumno = alumno?.nome_completo,
-                            ficheiroId = null, pendenteId = null, uriLocal = uri
+                            ficheiroId = null, pendenteId = null, uriLocal = uri, copiaPendente = copia
                         )
                     }
                 } catch (e: CancellationException) {
@@ -568,6 +576,8 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         } finally {
+            // Un único intento de conexión por lote, mesmo se se interrompe.
+            if (gardadas) runCatching { EnvioFotos.programar(app) }
             lector?.close()
         }
         val erros = estado.fotos.size
@@ -578,12 +588,11 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    private fun gardarGaleria(local: GaleriaLocal, alumno: FilaAlumnoGradebook, jpeg: ByteArray) {
+    private suspend fun gardarGaleria(local: GaleriaLocal, alumno: FilaAlumnoGradebook, jpeg: ByteArray): File {
         val app = getApplication<Application>()
         val contaFoto = local.destino.conta
         check(SesionLocal.cargar()?.contaFotos == contaFoto)
-        AlmacenFotos(app, contaFoto).gardar(local.datos(alumno), jpeg)
-        runCatching { EnvioFotos.programar(app) }
+        return AlmacenFotos(app, contaFoto).gardar(local.datos(alumno), jpeg)
     }
 
     // ---------- Paso 4: resultado e asignación a man ----------
@@ -606,17 +615,18 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val asignada = if (estado.senServidor) {
                     val local = checkNotNull(galeriaLocal)
-                    conImaxeReducida(getApplication(), checkNotNull(resultado.uriLocal)) { foto ->
-                        gardarGaleria(local, alumno, foto.comoJpeg())
+                    val app = getApplication<Application>()
+                    val copia = conImaxeReducida(app, checkNotNull(resultado.uriLocal)) { foto ->
+                        gardarGaleria(local, alumno, foto.comoJpeg()).also { runCatching { EnvioFotos.programar(app) } }
                     }
-                    resultado.copy(alumnoId = alumno.alumno_id, nomeAlumno = alumno.nome_completo)
+                    resultado.copy(alumnoId = alumno.alumno_id, nomeAlumno = alumno.nome_completo, copiaPendente = copia)
                 } else {
                     val resposta = ApiClient.servizo.asignarManual(
                         AsignacionManualIn(pendente_id = checkNotNull(resultado.pendenteId),
                             alumno_id = alumno.alumno_id, columna_id = columnaId)
                     )
                     resultado.copy(alumnoId = resposta.alumno_id, nomeAlumno = resposta.nome_alumno,
-                        ficheiroId = resposta.ficheiro_id, pendenteId = null)
+                        ficheiroId = resposta.ficheiro_id, pendenteId = null, dataSubida = resposta.data_subida)
                 }
                 estado = estado.copy(
                     asignando = false,
@@ -630,6 +640,17 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                 estado = estado.copy(asignando = false, erroAsignar = "Non se puido asignar. Proba de novo.")
             }
         }
+    }
+
+    suspend fun eliminarFoto(foto: ResultadoFoto) {
+        check(foto in estado.resultados && SesionLocal.cargar()?.contaFotos == conta)
+        if (estado.senServidor) {
+            foto.copiaPendente?.let { EnvioFotos.retirarPendente(getApplication(), conta, it) }
+        } else {
+            ApiClient.servizo.eliminarFotoTraballo(checkNotNull(foto.ficheiroId), checkNotNull(foto.alumnoId),
+                checkNotNull(estado.columnaSeleccionadaId), checkNotNull(foto.dataSubida))
+        }
+        estado = estado.copy(resultados = estado.resultados - foto)
     }
 
     /** Remata o fluxo: limpa fotos e resultados, mantendo materia e trimestre. */

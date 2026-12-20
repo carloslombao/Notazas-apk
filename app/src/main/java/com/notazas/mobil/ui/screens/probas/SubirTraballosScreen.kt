@@ -276,6 +276,7 @@ fun SubirTraballosScreen(
                     estado = estado,
                     animar = animar,
                     onAsignar = viewModel::abrirAsignar,
+                    onEliminar = viewModel::eliminarFoto,
                     onRematar = atras
                 )
             }
@@ -623,13 +624,22 @@ private fun PasoResultado(
     estado: SubirTraballosUiState,
     animar: Boolean,
     onAsignar: (ResultadoFoto) -> Unit,
+    onEliminar: suspend (ResultadoFoto) -> Unit,
     onRematar: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     var mostrarLidas by rememberSaveable { mutableStateOf(false) }
     // Foto ampliada a pantalla completa (para ler ben o nome do alumno antes de asignala).
-    var fotoAmpliada by remember { mutableStateOf<String?>(null) }
-    fotoAmpliada?.let { url -> VisorImaxe(url = url, onPechar = { fotoAmpliada = null }) }
+    var fotoAmpliada by remember { mutableStateOf<ResultadoFoto?>(null) }
+    fotoAmpliada?.let { foto ->
+        VisorImaxe(
+            url = urlFoto(foto), onPechar = { fotoAmpliada = null },
+            descricion = foto.nomeAlumno ?: "Foto sen asignar",
+            onEliminar = if (foto.uriLocal != null || foto.dataSubida != null) {
+                { onEliminar(foto); fotoAmpliada = null }
+            } else null
+        )
+    }
 
     val semQr = estado.resultados.filter { !it.qrAtopado }
     val lidasPorQr = estado.resultados.filter { it.qrAtopado }
@@ -683,7 +693,7 @@ private fun PasoResultado(
                 FilaSenQr(
                     resultado = resultado, animar = animar,
                     onAsignar = { onAsignar(resultado) },
-                    onAmpliar = { urlFoto(resultado)?.let { fotoAmpliada = it } }
+                    onAmpliar = { fotoAmpliada = resultado }
                 )
             }
 
@@ -721,7 +731,7 @@ private fun PasoResultado(
                                 .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            MiniaturaResultado(resultado, 40.dp, onClick = { urlFoto(resultado)?.let { fotoAmpliada = it } })
+                            MiniaturaResultado(resultado, 40.dp, onClick = { fotoAmpliada = resultado })
                             Spacer(Modifier.width(12.dp))
                             Text(resultado.nomeAlumno ?: "", style = MaterialTheme.typography.bodyMedium)
                         }
@@ -792,7 +802,7 @@ private fun urlFoto(resultado: ResultadoFoto): String? =
     resultado.uriLocal?.toString() ?: if (resultado.pendenteId != null) {
         ApiClient.urlImaxePendente(resultado.pendenteId)
     } else {
-        resultado.ficheiroId?.let { ApiClient.urlImaxeFicheiro(it) }
+        resultado.ficheiroId?.let { ApiClient.urlImaxeFicheiro(it) }?.let { "$it&v=${resultado.dataSubida}" }
     }
 
 /** Miniatura dunha foto procesada. Con `onClick`, tocala amplíaa a pantalla completa. */

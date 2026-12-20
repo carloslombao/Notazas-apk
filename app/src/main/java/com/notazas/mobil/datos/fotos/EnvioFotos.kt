@@ -51,6 +51,18 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
     companion object {
         private val exclusividade = Mutex()
 
+        // Non retirar unha foto durante un POST nin se se perdeu a confirmación.
+        internal suspend fun retirarPendente(contexto: Context, conta: String, ficheiro: File) =
+            withContext(Dispatchers.IO) {
+                exclusividade.withLock {
+                    check(SesionLocal.cargar()?.contaFotos == conta)
+                    val almacen = AlmacenFotos(contexto, conta)
+                    check(ficheiro in almacen.pendentes() && !almacen.precisaRevision(ficheiro))
+                    check(almacen.ler(ficheiro).first.ficheirosPrevios == null)
+                    check(ficheiro.delete())
+                }
+            }
+
         // Un aviso novo pode adiantar un reintento que estaba esperando.
         // Nunca se cancela un POST que xa está en curso.
         fun programar(contexto: Context, reintento: Boolean = false) {

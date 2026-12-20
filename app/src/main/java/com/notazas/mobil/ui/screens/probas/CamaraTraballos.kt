@@ -2,6 +2,7 @@ package com.notazas.mobil.ui.screens.probas
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Rect
@@ -27,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +88,7 @@ internal fun CamaraTraballos(
                 }
                 return@Column
             }
+            val horizontal = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
             val ciclo = LocalLifecycleOwner.current
             val executor = remember { ContextCompat.getMainExecutor(contexto) }
             val controlador = remember { LifecycleCameraController(contexto) }
@@ -148,6 +151,10 @@ internal fun CamaraTraballos(
                 }
             }
 
+            // CameraX actualiza a rotación da captura. A caixa do QR anterior
+            // xa non corresponde ás coordenadas da nova vista.
+            LaunchedEffect(horizontal) { lectura = null }
+
             // Se o fluxo de imaxes se interrompe tampouco se conserva o último alumno.
             LaunchedEffect(lectura) {
                 delay(700)
@@ -172,40 +179,55 @@ internal fun CamaraTraballos(
                     )
                 }
             }
-            Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (ocupada) "Gardando…" else actual?.let { destino.alumnos.getValue(it.uid) } ?: mensaxe,
-                    color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2)
-                Text(listOfNotNull(aviso, "Pendentes de envío: $pendentes").joinToString(" · "),
-                    color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                Button(
-                    enabled = lista && actual != null && !ocupada,
-                    onClick = {
-                        val seleccion = lectura
-                        if (disparando || bloqueada || seleccion == null || seleccion.uid != actual?.uid ||
-                            SystemClock.elapsedRealtime() - seleccion.instante > 700
-                        ) return@Button
-                        disparando = true
-                        lectura = null
-                        try {
-                            controlador.takePicture(executor, object : ImageCapture.OnImageCapturedCallback() {
-                                override fun onCaptureSuccess(image: ImageProxy) {
-                                    onFoto(image, seleccion.uid)
-                                    disparando = false
-                                }
-                                override fun onError(exception: ImageCaptureException) {
-                                    disparando = false
-                                    onErro()
-                                }
-                            })
-                        } catch (_: Exception) {
-                            disparando = false
-                            onErro()
+            val estado = if (ocupada) "Gardando…" else actual?.let { destino.alumnos.getValue(it.uid) } ?: mensaxe
+            val envio = listOfNotNull(aviso, "Pendentes de envío: $pendentes").joinToString(" · ")
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                if (!horizontal) {
+                    Text(estado, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2)
+                    Text(envio, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(6.dp))
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center) {
+                    if (horizontal) Text(estado, Modifier.weight(1f).padding(end = 8.dp),
+                        color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2)
+                    FilledIconButton(
+                        modifier = Modifier.size(if (horizontal) 60.dp else 72.dp),
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = Color.White, contentColor = Color.Black,
+                            disabledContainerColor = Color.DarkGray, disabledContentColor = Color.LightGray
+                        ),
+                        enabled = lista && actual != null && !ocupada,
+                        onClick = {
+                            val seleccion = lectura
+                            if (disparando || bloqueada || seleccion == null || seleccion.uid != actual?.uid ||
+                                SystemClock.elapsedRealtime() - seleccion.instante > 700
+                            ) return@FilledIconButton
+                            disparando = true
+                            lectura = null
+                            try {
+                                controlador.takePicture(executor, object : ImageCapture.OnImageCapturedCallback() {
+                                    override fun onCaptureSuccess(image: ImageProxy) {
+                                        onFoto(image, seleccion.uid)
+                                        disparando = false
+                                    }
+                                    override fun onError(exception: ImageCaptureException) {
+                                        disparando = false
+                                        onErro()
+                                    }
+                                })
+                            } catch (_: Exception) {
+                                disparando = false
+                                onErro()
+                            }
                         }
+                    ) {
+                        Icon(Icons.Filled.PhotoCamera, contentDescription = "Sacar foto", modifier = Modifier.size(32.dp))
                     }
-                ) {
-                    Icon(Icons.Filled.PhotoCamera, contentDescription = null)
-                    Spacer(Modifier.width(10.dp))
-                    Text("Sacar foto")
+                    if (horizontal) Text(envio, Modifier.weight(1f).padding(start = 8.dp),
+                        color = Color.LightGray, style = MaterialTheme.typography.bodySmall, maxLines = 3)
                 }
             }
         }

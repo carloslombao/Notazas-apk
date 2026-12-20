@@ -14,7 +14,8 @@ internal data class MateriaFotos(
     val asignacion: Asignacion,
     val ano: String,
     val alumnos: Map<String, String>,
-    val traballos: Map<String, List<SnapshotColumna>>
+    val traballos: Map<String, List<SnapshotColumna>>,
+    val idsPorTrimestre: Map<String, List<Int>> = emptyMap()
 )
 
 internal fun catalogoFotos(
@@ -35,6 +36,36 @@ internal fun catalogoFotos(
     MateriaFotos(
         entrada.comoAsignacion(), materia.ano_academico, alumnos,
         materia.trimestres.mapValues { (_, t) -> t.columnas.filter { it.tipo == "traballo" } }
+    )
+}
+
+/** Se o docente non usa BoxAbalar, o servidor aínda permite consultar
+ * o centro e as materias propias. Só admitir un grupo inequívoco. */
+internal fun catalogoSenBox(
+    asignacions: List<Asignacion>,
+    centro: SnapshotCentro,
+    anterior: List<MateriaFotos>
+): List<MateriaFotos> = asignacions.filter { it.esMina }.mapNotNull { materia ->
+    val grupos = centro.cursos.filter { it.nome == materia.curso }.flatMap { curso ->
+        curso.grupos.filter { curso.nome + it.letra == materia.grupo && it.alumnado.any { a -> a.activo } }
+            .map { curso.ano_academico to it }
+    }
+    val (ano, grupo) = grupos.singleOrNull() ?: return@mapNotNull null
+    val alumnos = grupo.alumnado.filter { it.activo && it.qr_uid.isNotBlank() }
+        .groupBy { it.qr_uid }.filterValues { it.size == 1 }
+        .mapValues { (_, filas) -> filas.single().let { "${it.nome} ${it.apelidos}".trim() } }
+    val gardada = anterior.singleOrNull {
+        it.asignacion.id == materia.id && it.ano == ano && it.asignacion.grupo == materia.grupo
+    }
+    MateriaFotos(materia, ano, alumnos, gardada?.traballos.orEmpty(), gardada?.idsPorTrimestre.orEmpty())
+}
+
+internal fun MateriaFotos.conTraballos(trimestre: String, columnas: List<ColumnaOut>): MateriaFotos {
+    val reais = columnas.filter { it.tipo == "traballo" && it.asignacion_id == asignacion.id }
+    val copia = reais.map { SnapshotColumna(it.nome, it.tipo, it.data) }
+    return copy(
+        traballos = traballos + (trimestre to copia),
+        idsPorTrimestre = idsPorTrimestre + (trimestre to reais.map { it.id })
     )
 }
 
@@ -66,8 +97,7 @@ internal data class DatosFoto(
     val columnaUid: String?,
     val qr: String,
     val alumno: String,
-    val pendenteId: String? = null,
-    val envioIniciado: Boolean = false
+    val ficheirosPrevios: Set<Int>? = null
 ) {
     fun resolverAlumno(filas: List<FilaAlumnoGradebook>): Int? =
         filas.singleOrNull { fila ->

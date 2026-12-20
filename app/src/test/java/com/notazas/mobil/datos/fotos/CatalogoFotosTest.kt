@@ -36,6 +36,19 @@ class CatalogoFotosTest {
         assertNull(lerQr("q1", materia(alumnado + alumnado.first()).alumnos))
     }
 
+    @Test fun senBoxGardaIdRealEExclueOutrosCursos() {
+        val curso = SnapshotCurso("5º", "2026", listOf(SnapshotGrupo("A", alumnado)))
+        val centro = SnapshotCentro(listOf(curso), modificado_en = "")
+        val materias = listOf(entrada.comoAsignacion())
+        val datos = catalogoSenBox(materias, centro, emptyList()).single()
+            .conTraballos("T1", listOf(columna, columna.copy(tipo = "exame")))
+        assertEquals("q1", lerQr("q1", datos.alumnos))
+        assertEquals(listOf(123), datos.idsPorTrimestre["T1"])
+        assertEquals(123, foto.copy(columnaId = 123, columnaUid = null).resolverColumna(datos, listOf(columna)))
+        val ambiguo = centro.copy(cursos = listOf(curso, curso.copy(ano_academico = "2025")))
+        assertEquals(emptyList<MateriaFotos>(), catalogoSenBox(materias, ambiguo, emptyList()))
+    }
+
     @Test fun esixeUnSoAlumnoNaMatriculaReal() {
         val fila = FilaAlumnoGradebook(37, "Pérez, Ana")
         assertEquals(37, foto.resolverAlumno(listOf(fila)))

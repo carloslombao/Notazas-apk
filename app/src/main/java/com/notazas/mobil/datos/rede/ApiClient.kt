@@ -107,7 +107,9 @@ object ApiClient {
             // A carga de fotos/exames fai lectura de QR e compresión
             // (e OCR, no caso dos exames) no servidor: pode tardar máis dos
             // 15 s por defecto (só para esas chamadas).
-            val rutaLenta = peticion.url.encodedPath.endsWith("traballos/cargar") || peticion.url.encodedPath.endsWith("escanear")
+            val rutaLenta = peticion.url.encodedPath.endsWith("traballos/cargar") ||
+                peticion.url.encodedPath.endsWith("traballos/importar-procesado") ||
+                peticion.url.encodedPath.endsWith("escanear")
             val cadea = if (rutaLenta) {
                 chain.withReadTimeout(120, TimeUnit.SECONDS).withWriteTimeout(120, TimeUnit.SECONDS)
             } else {

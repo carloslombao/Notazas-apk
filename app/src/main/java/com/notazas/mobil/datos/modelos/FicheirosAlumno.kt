@@ -10,6 +10,5 @@ data class FicheiroColumnaOut(
     val id: Int,
     val tipo: String,
     val columna_id: Int? = null,
-    val data_subida: String = "",
-    val nome_orixinal: String? = null
+    val data_subida: String = ""
 )

@@ -16,4 +16,4 @@ jobs:
           java-version: '17'
           cache: gradle
       - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-      - run: bash gradlew testDebugUnitTest compileReleaseKotlin --console=plain -Dorg.gradle.jvmargs=-Xmx4g
+      - run: bash gradlew testDebugUnitTest compileReleaseKotlin assembleDebug --console=plain -Dorg.gradle.jvmargs=-Xmx4g

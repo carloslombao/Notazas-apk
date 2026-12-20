@@ -148,6 +148,16 @@ interface NotazasApiService {
         @Part("columna_id") columnaId: RequestBody
     ): CargaTraballosOut
 
+    // O móbil xa comprobou o QR na foto. Empregar o mesmo contrato
+    // que o envío dunha imaxe procesada desde o PC ao servidor.
+    @Multipart
+    @POST("traballos/importar-procesado")
+    suspend fun importarFoto(
+        @Part imaxe: MultipartBody.Part,
+        @Part("qr_uid") qr: RequestBody,
+        @Part("columna_id") columna: RequestBody
+    ): FicheiroSubidoOut
+
     @POST("traballos/asignar-manual")
     suspend fun asignarManual(@Body datos: AsignacionManualIn): FicheiroSubidoOut
 

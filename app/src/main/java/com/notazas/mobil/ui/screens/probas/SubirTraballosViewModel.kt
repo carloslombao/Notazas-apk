@@ -38,6 +38,8 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
 
+internal data class RevisionFoto(val ficheiro: File, val datos: DatosFoto, val jpeg: ByteArray)
+
 enum class PasoTraballos { TRABALLO, FOTOS, SUBINDO, RESULTADO }
 
 /** Unha foto xa procesada polo servidor. Sen `alumnoId` = pendente de
@@ -91,6 +93,12 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
     var avisoFoto by mutableStateOf<String?>(null)
         private set
     var pendentes by mutableStateOf(0)
+        private set
+    internal var revision by mutableStateOf<RevisionFoto?>(null)
+        private set
+    var paraRevisar by mutableStateOf(0)
+        private set
+    var resolvendo by mutableStateOf(false)
         private set
     var preparando by mutableStateOf(false)
         private set
@@ -280,7 +288,7 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                 val almacen = AlmacenFotos(getApplication(), conta)
                 if (!estado.senServidor) {
                     catalogo = try {
-                        actualizarCatalogo(ApiClient.paraFotos(sesion), almacen)
+                        actualizarCatalogo(ApiClient.paraFotos(sesion), almacen, materia.id, trimestre.nome, estado.columnas)
                     } catch (_: java.io.IOException) {
                         withContext(Dispatchers.IO) { almacen.lerCatalogo() }
                     }
@@ -295,8 +303,10 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 check(estado.columnaSeleccionada == traballo && estado.asignacionSeleccionada == materia &&
                     estado.trimestreSeleccionado == trimestre && sesion == SesionLocal.cargar())
-                camara = DestinoFoto(conta, datos, trimestre.nome, traballo.nome,
-                    traballo.id.takeUnless { estado.senServidor }, uid)
+                val idReal = if (estado.senServidor) {
+                    datos.idsPorTrimestre[trimestre.nome]?.getOrNull(-1 - traballo.id)
+                } else traballo.id
+                camara = DestinoFoto(conta, datos, trimestre.nome, traballo.nome, idReal, uid)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -343,11 +353,58 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun revisarFoto() {
+        if (resolvendo) return
+        val almacen = AlmacenFotos(getApplication(), conta)
+        viewModelScope.launch {
+            try {
+                revision = withContext(Dispatchers.IO) {
+                    val foto = almacen.pendentes().firstOrNull(almacen::precisaRevision) ?: return@withContext null
+                    val (datos, jpeg) = almacen.ler(foto)
+                    RevisionFoto(foto, datos, jpeg)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                estado = estado.copy(erro = "Non se puido ler a foto pendente.")
+            }
+        }
+    }
+
+    fun resolverRevision(xaRecibida: Boolean?) {
+        val foto = revision ?: return
+        if (resolvendo) return
+        revision = null
+        if (xaRecibida == null) return
+        resolvendo = true
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                withContext(Dispatchers.IO) {
+                    check(SesionLocal.cargar()?.contaFotos == conta)
+                    AlmacenFotos(app, conta).resolver(foto.ficheiro, xaRecibida)
+                    if (!xaRecibida) EnvioFotos.programar(app)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                estado = estado.copy(erro = "Non se puido completar a revisión.")
+            } finally {
+                resolvendo = false
+            }
+        }
+    }
+
     suspend fun observarPendentes() {
         while (true) {
             if (conta.isNotEmpty()) {
                 val almacen = AlmacenFotos(getApplication(), conta)
-                pendentes = withContext(Dispatchers.IO) { almacen.pendentes().size }
+                val (total, revisar) = withContext(Dispatchers.IO) {
+                    val ficheiros = almacen.pendentes()
+                    ficheiros.size to ficheiros.count(almacen::precisaRevision)
+                }
+                pendentes = total
+                paraRevisar = revisar
             }
             delay(1000)
         }

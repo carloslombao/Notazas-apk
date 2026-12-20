@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -140,6 +141,29 @@ fun SubirTraballosScreen(
     }
     BackHandler(onBack = atras)
     LaunchedEffect(viewModel) { viewModel.observarPendentes() }
+    viewModel.revision?.let { foto ->
+        AlertDialog(
+            onDismissRequest = { viewModel.resolverRevision(null) },
+            title = { Text("Comprobar envío") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${foto.datos.alumno} · ${foto.datos.traballo}", fontWeight = FontWeight.Bold)
+                    AsyncImage(
+                        model = foto.jpeg,
+                        contentDescription = "Foto pendente de confirmar",
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp)
+                    )
+                    Text("Perdeuse a confirmación e hai fotos novas no servidor. Comproba a ficha do alumno. Se esta foto xa aparece, podes borrar a copia pendente.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.resolverRevision(true) }) { Text("Xa está subida") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.resolverRevision(false) }) { Text("Enviar de novo") }
+            }
+        )
+    }
     viewModel.camara?.let {
         CamaraTraballos(it, viewModel.pendentes, viewModel.gardandoFoto, viewModel.avisoFoto,
             viewModel::gardarFoto, viewModel::erroCamara, viewModel::pecharCamara)
@@ -188,6 +212,11 @@ fun SubirTraballosScreen(
             )
         }
 
+        if (estado.paso == PasoTraballos.TRABALLO && viewModel.paraRevisar > 0) {
+            TextButton(onClick = viewModel::revisarFoto, enabled = !viewModel.resolvendo) {
+                Text("Revisar envíos sen confirmar (${viewModel.paraRevisar})")
+            }
+        }
         AnimatedContent(
             targetState = estado.paso,
             transitionSpec = {

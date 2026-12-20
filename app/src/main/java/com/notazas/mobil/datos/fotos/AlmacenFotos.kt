@@ -56,6 +56,25 @@ internal class AlmacenFotos(private val contexto: Context, conta: String) {
     fun pendentes(): List<File> = raiz.listFiles { f -> f.extension == "foto" }
         .orEmpty().sortedBy { it.lastModified() }
 
+    private fun marca(ficheiro: File) = File(raiz, "${ficheiro.nameWithoutExtension}.revisar")
+
+    fun marcarParaRevisar(ficheiro: File) {
+        check(marca(ficheiro).createNewFile() || precisaRevision(ficheiro))
+    }
+
+    fun precisaRevision(ficheiro: File) = marca(ficheiro).exists()
+
+    fun resolver(ficheiro: File, xaRecibida: Boolean) {
+        check(ficheiro.parentFile == raiz && precisaRevision(ficheiro))
+        if (xaRecibida) {
+            check(ficheiro.delete())
+        } else {
+            val (datos, jpeg) = ler(ficheiro)
+            gardar(datos.copy(ficheirosPrevios = null), jpeg, ficheiro)
+        }
+        check(marca(ficheiro).delete())
+    }
+
     fun gardar(datos: DatosFoto, jpeg: ByteArray, destino: File = File(raiz, "${UUID.randomUUID()}.foto")) {
         escribir(destino) {
             val fluxo = DataOutputStream(it)

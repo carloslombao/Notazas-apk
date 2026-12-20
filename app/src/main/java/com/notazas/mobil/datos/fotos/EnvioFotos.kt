@@ -9,7 +9,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.notazas.mobil.datos.local.SesionLocal
-import com.notazas.mobil.datos.modelos.AsignacionManualIn
+import com.notazas.mobil.datos.modelos.ColumnaOut
 import com.notazas.mobil.datos.modelos.GradebookTrimestreOut
 import com.notazas.mobil.datos.rede.ApiClient
 import com.notazas.mobil.datos.rede.NotazasApiService
@@ -27,12 +27,25 @@ import retrofit2.HttpException
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-internal suspend fun actualizarCatalogo(api: NotazasApiService, almacen: AlmacenFotos): List<MateriaFotos> =
-    withContext(Dispatchers.IO) {
-        val materias = catalogoFotos(api.verCacheAsignacions(), api.verCacheCentro().snapshot)
-        almacen.gardarCatalogo(materias)
-        materias
+internal suspend fun actualizarCatalogo(
+    api: NotazasApiService,
+    almacen: AlmacenFotos,
+    seleccion: Int? = null,
+    trimestre: String? = null,
+    columnas: List<ColumnaOut> = emptyList()
+): List<MateriaFotos> = withContext(Dispatchers.IO) {
+    val centro = api.verCacheCentro().snapshot
+    val materias = try {
+        catalogoFotos(api.verCacheAsignacions(), centro)
+    } catch (e: HttpException) {
+        if (e.code() != 400) throw e
+        catalogoSenBox(api.listarAsignacions(), centro, almacen.lerCatalogo()).map {
+            if (trimestre != null && it.asignacion.id == seleccion) it.conTraballos(trimestre, columnas) else it
+        }
     }
+    almacen.gardarCatalogo(materias)
+    materias
+}
 
 class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWorker(contexto, parametros) {
     companion object {
@@ -79,7 +92,7 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
         SesionLocal.iniciar(applicationContext)
         val sesion = SesionLocal.cargar() ?: return Result.success()
         val almacen = AlmacenFotos(applicationContext, sesion.contaFotos)
-        val fotos = almacen.pendentes()
+        val fotos = almacen.pendentes().filterNot { almacen.precisaRevision(it) }
         if (fotos.isEmpty()) return Result.success()
 
         val api = ApiClient.paraFotos(sesion)
@@ -125,48 +138,25 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
         api: NotazasApiService, almacen: AlmacenFotos, ficheiro: File, datos: DatosFoto,
         jpeg: ByteArray, columna: Int, alumno: Int
     ) {
-        val nome = "${ficheiro.nameWithoutExtension}.jpg"
-        // Se a resposta se perdeu, comprobar primeiro se o servidor
-        // xa recibiu este UUID, incluso no segundo paso da asignación.
-        if (datos.envioIniciado) {
-            val existentes = api.listarFicheirosAlumno(alumno).filter { it.columna_id == columna }
-            if (existentes.any { it.nome_orixinal == nome }) {
-                check(ficheiro.delete())
-                return
-            }
-            if (datos.pendenteId == null && existentes.any { it.nome_orixinal == null }) {
-                // Servidor antigo sen nome orixinal: non repetir un POST incerto.
-                error("Cómpre confirmar a recepción da foto")
-            }
+        val ids = api.listarFicheirosAlumno(alumno)
+            .filter { it.columna_id == columna && it.tipo == "traballo" }
+            .map { it.id }.toSet()
+        // O servidor renomea a imaxe e non devolve o UUID do cliente ao listar.
+        // Se a resposta se perdeu e apareceu unha foto, pedir comprobación
+        // antes de duplicala ou de borrar a única copia do teléfono.
+        if (datos.ficheirosPrevios != null && (ids - datos.ficheirosPrevios).isNotEmpty()) {
+            almacen.marcarParaRevisar(ficheiro)
+            return
         }
-        var pendente = datos.pendenteId
-        if (pendente == null) {
-            val parte = MultipartBody.Part.createFormData(
-                "ficheiros", nome, jpeg.toRequestBody("image/jpeg".toMediaType())
-            )
-            almacen.gardar(datos.copy(envioIniciado = true), jpeg, ficheiro)
-            val resposta = try {
-                api.cargarTraballos(
-                    listOf(parte), columna.toString().toRequestBody("text/plain".toMediaType())
-                ).resultados.single()
-            } catch (e: java.net.ConnectException) {
-                almacen.gardar(datos.copy(envioIniciado = false), jpeg, ficheiro)
-                throw e
-            } catch (e: HttpException) {
-                if (e.code() in 400..499) almacen.gardar(datos.copy(envioIniciado = false), jpeg, ficheiro)
-                throw e
-            }
-            if (resposta.alumno_id != null) {
-                check(resposta.alumno_id == alumno && resposta.ficheiro_id != null)
-                check(ficheiro.delete())
-                return
-            }
-            pendente = checkNotNull(resposta.pendente_id)
-            // Se falla o segundo paso, repítese só a asignación, nunca a carga.
-            almacen.gardar(datos.copy(pendenteId = pendente, envioIniciado = true), jpeg, ficheiro)
+        if (datos.ficheirosPrevios == null) {
+            almacen.gardar(datos.copy(ficheirosPrevios = ids), jpeg, ficheiro)
         }
-        val resultado = api.asignarManual(AsignacionManualIn(pendente, alumno, columna))
-        check(resultado.alumno_id == alumno && resultado.ficheiro_id != null)
+        val parte = MultipartBody.Part.createFormData(
+            "imaxe", "${ficheiro.nameWithoutExtension}.jpg", jpeg.toRequestBody("image/jpeg".toMediaType())
+        )
+        val texto = "text/plain".toMediaType()
+        val resposta = api.importarFoto(parte, datos.qr.toRequestBody(texto), columna.toString().toRequestBody(texto))
+        check(resposta.alumno_id == alumno && resposta.ficheiro_id != null)
         check(ficheiro.delete())
     }
 }

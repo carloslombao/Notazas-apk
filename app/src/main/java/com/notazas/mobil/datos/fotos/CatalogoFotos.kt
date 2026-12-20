@@ -1,0 +1,97 @@
+package com.notazas.mobil.datos.fotos
+
+import com.notazas.mobil.datos.modelos.Asignacion
+import com.notazas.mobil.datos.modelos.ColumnaOut
+import com.notazas.mobil.datos.modelos.FilaAlumnoGradebook
+import com.notazas.mobil.datos.offline.CacheAsignacionEntrada
+import com.notazas.mobil.datos.offline.SnapshotCentro
+import com.notazas.mobil.datos.offline.SnapshotColumna
+import com.notazas.mobil.datos.offline.comoAsignacion
+import kotlinx.serialization.Serializable
+
+@Serializable
+internal data class MateriaFotos(
+    val asignacion: Asignacion,
+    val ano: String,
+    val alumnos: Map<String, String>,
+    val traballos: Map<String, List<SnapshotColumna>>
+)
+
+internal fun catalogoFotos(
+    entradas: List<CacheAsignacionEntrada>,
+    centro: SnapshotCentro
+): List<MateriaFotos> = entradas.map { entrada ->
+    val materia = entrada.snapshot
+    val grupo = centro.cursos.singleOrNull {
+        it.nome == materia.curso_nome && it.ano_academico == materia.ano_academico
+    }?.grupos?.singleOrNull { it.letra == materia.grupo_letra }
+    val matricula = materia.alumnado.map { it.apelidos to it.nome }.toSet()
+    val codigos = centro.cursos.filter { it.ano_academico == materia.ano_academico }
+        .flatMap { it.grupos }.flatMap { it.alumnado }.filter { it.activo }.groupingBy { it.qr_uid }.eachCount()
+    val alumnos = grupo?.alumnado.orEmpty()
+        .filter { it.activo && it.qr_uid.isNotBlank() && (it.apelidos to it.nome) in matricula }
+        .filter { codigos[it.qr_uid] == 1 }
+        .associate { it.qr_uid to "${it.nome} ${it.apelidos}".trim() }
+    MateriaFotos(
+        entrada.comoAsignacion(), materia.ano_academico, alumnos,
+        materia.trimestres.mapValues { (_, t) -> t.columnas.filter { it.tipo == "traballo" } }
+    )
+}
+
+internal fun lerQr(texto: String?, alumnos: Map<String, String>): String? =
+    texto?.trim()?.takeIf { it.isNotEmpty() && it in alumnos }
+
+internal data class DestinoFoto(
+    val conta: String,
+    val materia: MateriaFotos,
+    val trimestre: String,
+    val traballo: String,
+    val columnaId: Int?,
+    val columnaUid: String?
+) {
+    val alumnos get() = materia.alumnos
+    fun metadatos(qr: String) = DatosFoto(
+        materia.asignacion.id, materia.ano, trimestre, traballo, columnaId, columnaUid,
+        qr, alumnos.getValue(qr)
+    )
+}
+
+@Serializable
+internal data class DatosFoto(
+    val asignacionId: Int,
+    val ano: String,
+    val trimestre: String,
+    val traballo: String,
+    val columnaId: Int?,
+    val columnaUid: String?,
+    val qr: String,
+    val alumno: String,
+    val pendenteId: String? = null,
+    val envioIniciado: Boolean = false
+) {
+    fun resolverAlumno(filas: List<FilaAlumnoGradebook>): Int? =
+        filas.singleOrNull { fila ->
+            fila.nome_completo.trim() == alumno ||
+                fila.nome_completo.split(",", limit = 2).reversed().joinToString(" ") { it.trim() } == alumno
+        }?.alumno_id
+
+    /** O id sintético da vista sen conexión nunca sae do teléfono. */
+    fun resolverColumna(materia: MateriaFotos, columnas: List<ColumnaOut>): Int? {
+        if (materia.asignacion.id != asignacionId || ano != materia.ano || materia.alumnos[qr] != alumno) return null
+        val reais = columnas.filter { it.asignacion_id == asignacionId && it.tipo == "traballo" }
+        val actuais = materia.traballos[trimestre].orEmpty()
+        if (columnaId != null) {
+            val nomeActual = if (columnaUid == null) traballo else {
+                actuais.singleOrNull { it.uid == columnaUid }?.nome ?: return null
+            }
+            return reais.singleOrNull { it.id == columnaId && it.nome == nomeActual }?.id
+        }
+        val columna = if (columnaUid != null) {
+            actuais.singleOrNull { it.uid == columnaUid }
+        } else {
+            actuais.singleOrNull { it.nome == traballo }
+        } ?: return null
+        if (actuais.count { it.nome == columna.nome } != 1) return null
+        return reais.singleOrNull { it.nome == columna.nome }?.id
+    }
+}

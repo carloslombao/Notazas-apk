@@ -1,0 +1,71 @@
+package com.notazas.mobil.datos.fotos
+
+import android.content.Context
+import android.system.Os
+import androidx.security.crypto.EncryptedFile
+import androidx.security.crypto.MasterKey
+import com.notazas.mobil.datos.local.SesionGardada
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.OutputStream
+import java.util.UUID
+
+internal val SesionGardada.contaFotos: String
+    get() = UUID.nameUUIDFromBytes("${servidor.trimEnd('/')}|${usuario.id}".toByteArray()).toString()
+
+/** Só en IO. A cola é independente da sesión, da caché e das copias de seguridade. */
+internal class AlmacenFotos(private val contexto: Context, conta: String) {
+    private val raiz = File(contexto.noBackupFilesDir, "fotos/$conta")
+    private val catalogo = File(raiz, "catalogo")
+    private val chave by lazy {
+        MasterKey.Builder(contexto).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+    }
+
+    private fun cifrado(ficheiro: File) = EncryptedFile.Builder(
+        contexto, ficheiro, chave, EncryptedFile.FileEncryptionScheme.AES256_GCM_HKDF_4KB
+    ).build()
+
+    // EncryptedFile autentica o nome. Escribir co mesmo nome noutro
+    // directorio permite substituír atomicamente incluso ao actualizar pendenteId.
+    private fun escribir(destino: File, gravar: (OutputStream) -> Unit) {
+        val temporal = File(raiz, ".${UUID.randomUUID()}")
+        check(temporal.mkdirs())
+        try {
+            val novo = File(temporal, destino.name)
+            cifrado(novo).openFileOutput().use(gravar)
+            Os.rename(novo.path, destino.path)
+        } finally {
+            temporal.deleteRecursively()
+        }
+    }
+
+    fun gardarCatalogo(materias: List<MateriaFotos>) {
+        escribir(catalogo) { it.write(Json.encodeToString(materias).toByteArray()) }
+    }
+
+    fun lerCatalogo(): List<MateriaFotos> {
+        if (!catalogo.exists()) return emptyList()
+        return cifrado(catalogo).openFileInput().bufferedReader().use {
+            Json.decodeFromString<List<MateriaFotos>>(it.readText())
+        }
+    }
+
+    fun pendentes(): List<File> = raiz.listFiles { f -> f.extension == "foto" }
+        .orEmpty().sortedBy { it.lastModified() }
+
+    fun gardar(datos: DatosFoto, jpeg: ByteArray, destino: File = File(raiz, "${UUID.randomUUID()}.foto")) {
+        escribir(destino) {
+            val fluxo = DataOutputStream(it)
+            fluxo.writeUTF(Json.encodeToString(datos))
+            fluxo.write(jpeg)
+        }
+    }
+
+    fun ler(ficheiro: File): Pair<DatosFoto, ByteArray> =
+        DataInputStream(cifrado(ficheiro).openFileInput()).use {
+            Json.decodeFromString<DatosFoto>(it.readUTF()) to it.readBytes()
+        }
+}

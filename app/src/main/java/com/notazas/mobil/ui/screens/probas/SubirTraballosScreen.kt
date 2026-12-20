@@ -34,24 +34,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Warning
@@ -77,6 +79,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -136,6 +139,11 @@ fun SubirTraballosScreen(
         }
     }
     BackHandler(onBack = atras)
+    LaunchedEffect(viewModel) { viewModel.observarPendentes() }
+    viewModel.camara?.let {
+        CamaraTraballos(it, viewModel.pendentes, viewModel.gardandoFoto, viewModel.avisoFoto,
+            viewModel::gardarFoto, viewModel::erroCamara, viewModel::pecharCamara)
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -163,6 +171,21 @@ fun SubirTraballosScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            if (estado.paso == PasoTraballos.TRABALLO) {
+                IconButton(onClick = viewModel::actualizar, enabled = !estado.cargando && !viewModel.preparando) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Actualizar traballos")
+                }
+            }
+        }
+        if (estado.paso == PasoTraballos.TRABALLO && (estado.senServidor || viewModel.pendentes > 0)) {
+            Text(
+                listOfNotNull(
+                    if (estado.senServidor) "Sen conexión · Traballos gardados" else null,
+                    "Fotos pendentes de envío: ${viewModel.pendentes}"
+                ).joinToString(" · "),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodyMedium
+            )
         }
 
         AnimatedContent(
@@ -181,6 +204,8 @@ fun SubirTraballosScreen(
                     onTrimestre = viewModel::seleccionarTrimestre,
                     onColumna = viewModel::seleccionarColumna,
                     onNovo = viewModel::abrirNovo,
+                    onCamara = viewModel::abrirCamara,
+                    preparando = viewModel.preparando,
                     onContinuar = viewModel::irAFotos
                 )
 
@@ -243,6 +268,8 @@ private fun PasoTraballo(
     onTrimestre: (com.notazas.mobil.datos.modelos.Trimestre) -> Unit,
     onColumna: (Int) -> Unit,
     onNovo: () -> Unit,
+    onCamara: () -> Unit,
+    preparando: Boolean,
     onContinuar: () -> Unit
 ) {
     when {
@@ -300,7 +327,8 @@ private fun PasoTraballo(
 
                     estado.columnas.isEmpty() -> item {
                         Text(
-                            "Aínda non hai traballos neste trimestre. Crea o primeiro.",
+                            if (estado.senServidor) "Non hai traballos gardados para este trimestre."
+                            else "Aínda non hai traballos neste trimestre. Crea o primeiro.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -317,7 +345,7 @@ private fun PasoTraballo(
                 if (estado.erro != null) {
                     item { Text(estado.erro, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
-                item {
+                if (!estado.senServidor) item {
                     OutlinedButton(onClick = onNovo, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -325,14 +353,19 @@ private fun PasoTraballo(
                     }
                 }
             }
-            Button(
-                onClick = onContinuar,
-                enabled = estado.columnaSeleccionadaId != null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-                    .height(48.dp)
-            ) { Text("Elixir fotos") }
+            val habilitado = estado.columnaSeleccionada != null && !estado.cargandoColumnas && !preparando
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onCamara, enabled = habilitado, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                    Icon(Icons.Filled.PhotoCamera, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (preparando) "Preparando…" else "Cámara con QR")
+                }
+                if (!estado.senServidor) {
+                    OutlinedButton(onClick = onContinuar, enabled = habilitado, modifier = Modifier.fillMaxWidth()) {
+                        Text("Elixir fotos da galería")
+                    }
+                }
+            }
         }
     }
 }

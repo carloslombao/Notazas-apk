@@ -1,5 +1,6 @@
 package com.notazas.mobil.datos.rede
 
+import com.notazas.mobil.datos.local.SesionGardada
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -82,7 +83,12 @@ object ApiClient {
         return retrofitCacheado ?: construirRetrofit().also { retrofitCacheado = it }
     }
 
-    private fun construirRetrofit(): Retrofit {
+    // O envío en segundo plano non debe adoptar o token doutra conta
+    // se se pecha a sesión durante unha subida.
+    internal fun paraFotos(sesion: SesionGardada): NotazasApiService =
+        construirRetrofit(sesion).create(NotazasApiService::class.java)
+
+    private fun construirRetrofit(sesion: SesionGardada? = null): Retrofit {
         val json = Json { ignoreUnknownKeys = true }
 
         val logging = HttpLoggingInterceptor().apply {
@@ -90,7 +96,7 @@ object ApiClient {
         }
         val autenticacion = okhttp3.Interceptor { chain ->
             val peticionOrixinal = chain.request()
-            val token = tokenActual
+            val token = sesion?.token ?: tokenActual
             val peticion = if (token != null) {
                 peticionOrixinal.newBuilder()
                     .addHeader("Authorization", "Bearer $token")
@@ -108,12 +114,13 @@ object ApiClient {
                 chain
             }
             val resposta = cadea.proceed(peticion)
-            if (resposta.code == 401) {
+            if (resposta.code == 401 && sesion == null) {
                 onSesionCaducada?.invoke()
             }
             resposta
         }
         val client = OkHttpClient.Builder()
+            .retryOnConnectionFailure(sesion == null)
             .addInterceptor(autenticacion)
             .addInterceptor(logging)
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -121,7 +128,7 @@ object ApiClient {
             .build()
 
         return Retrofit.Builder()
-            .baseUrl(baseUrlActual)
+            .baseUrl(sesion?.servidor ?: baseUrlActual)
             .client(client)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()

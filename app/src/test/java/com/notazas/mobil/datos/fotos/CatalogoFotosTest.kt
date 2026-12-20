@@ -1,0 +1,64 @@
+package com.notazas.mobil.datos.fotos
+
+import com.notazas.mobil.datos.modelos.ColumnaOut
+import com.notazas.mobil.datos.modelos.FilaAlumnoGradebook
+import com.notazas.mobil.datos.offline.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class CatalogoFotosTest {
+    private val traballo = SnapshotColumna("Mapa", "traballo", uid = "mapa")
+    private val alumnado = listOf(
+        SnapshotAlumnoCentro("Ana", "Pérez", "q1"),
+        SnapshotAlumnoCentro("Iago", "Paz", "q2", activo = false),
+        SnapshotAlumnoCentro("Lúa", "Seoane", "q3")
+    )
+    private val entrada = CacheAsignacionEntrada(8, "", SnapshotAsignacion(
+        materia = "Plástica", curso_nome = "5º", ano_academico = "2026", grupo_letra = "A",
+        alumnado = listOf(SnapshotAlumnoBase("Ana", "Pérez"), SnapshotAlumnoBase("Iago", "Paz")),
+        trimestres = mapOf("T1" to SnapshotTrimestre(columnas = listOf(traballo))),
+        modificado_en = ""
+    ))
+
+    private fun materia(filas: List<SnapshotAlumnoCentro> = alumnado): MateriaFotos {
+        val curso = SnapshotCurso("5º", "2026", listOf(SnapshotGrupo("A", filas)))
+        return catalogoFotos(listOf(entrada), SnapshotCentro(listOf(curso), modificado_en = "")).single()
+    }
+
+    private val columna = ColumnaOut(123, 8, 9, "traballo", "Mapa")
+    private val foto = DestinoFoto("conta", materia(), "T1", "Mapa", null, "mapa").metadatos("q1")
+
+    @Test fun exclueBaixasAlleosEDuplicados() {
+        assertEquals(mapOf("q1" to "Ana Pérez"), materia().alumnos)
+        assertNull(lerQr("q2", materia().alumnos))
+        assertNull(lerQr(null, materia().alumnos))
+        assertNull(lerQr("q1", materia(alumnado + alumnado.first()).alumnos))
+    }
+
+    @Test fun esixeUnSoAlumnoNaMatriculaReal() {
+        val fila = FilaAlumnoGradebook(37, "Pérez, Ana")
+        assertEquals(37, foto.resolverAlumno(listOf(fila)))
+        assertNull(foto.resolverAlumno(listOf(fila, fila.copy(alumno_id = 39))))
+        assertNull(foto.resolverAlumno(emptyList()))
+    }
+
+    @Test fun requireMesmoGrupoAnoEIdentidade() {
+        assertEquals(123, foto.resolverColumna(materia(), listOf(columna)))
+        assertNull(foto.resolverColumna(materia().copy(ano = "2027"), listOf(columna)))
+        assertNull(foto.resolverColumna(materia().copy(alumnos = mapOf("q1" to "Outra persoa")), listOf(columna)))
+        assertNull(foto.resolverColumna(materia(), listOf(columna.copy(asignacion_id = 12))))
+    }
+
+    @Test fun nonSubstitueTraballoBorradoPorOutroCoMesmoNome() {
+        assertNull(foto.copy(columnaUid = "antigo").resolverColumna(materia(), listOf(columna)))
+        assertNull(foto.copy(columnaId = 99).resolverColumna(materia(), listOf(columna)))
+        assertNull(foto.resolverColumna(materia(), listOf(columna, columna.copy(id = 124))))
+        assertNull(foto.resolverColumna(materia(), listOf(columna.copy(tipo = "exame"))))
+    }
+
+    @Test fun segueUidTrasRenomear() {
+        val nova = materia().copy(traballos = mapOf("T1" to listOf(traballo.copy(nome = "Mapa físico"))))
+        assertEquals(123, foto.resolverColumna(nova, listOf(columna.copy(nome = "Mapa físico"))))
+    }
+}

@@ -19,16 +19,23 @@ jobs:
       - name: Usar a réplica de Maven Central de Google nesta comprobación
         run: |
           sed -i '/^        mavenCentral()/i\        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }' settings.gradle.kts
-      - run: bash gradlew testDebugUnitTest compileReleaseKotlin assembleDebug assembleDebugAndroidTest --console=plain -Dorg.gradle.jvmargs=-Xmx4g
       - name: Preparar emulador Android
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           sudo setfacl -m u:$(whoami):rw /dev/kvm || sudo chown $(whoami) /dev/kvm
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "system-images;android-34;default;x86_64"
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n Proba -k "system-images;android-34;default;x86_64" --force
-          "$ANDROID_HOME/emulator/emulator" -avd Proba -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect > /tmp/emu.log 2>&1 &
-          sleep 5
-          timeout 120 adb wait-for-device || { tail -40 /tmp/emu.log; exit 1; }
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n Proba -p "$ANDROID_AVD_HOME/Proba.avd" -k "system-images;android-34;default;x86_64" --force
+          test -f "$ANDROID_AVD_HOME/Proba.avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/Proba.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/Proba.ini"
+          emulator -list-avds
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd Proba -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -memory 2048 -cores 2 > /tmp/emu.log 2>&1 &
+          sleep 6
+          kill -0 $! || { tail -45 /tmp/emu.log; exit 1; }
+          bash gradlew assembleDebug assembleDebugAndroidTest testDebugUnitTest compileReleaseKotlin --console=plain -Dorg.gradle.jvmargs=-Xmx4g
+          timeout 40 adb wait-for-device || { tail -40 /tmp/emu.log; exit 1; }
           for i in {1..100}; do
             if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
             sleep 2

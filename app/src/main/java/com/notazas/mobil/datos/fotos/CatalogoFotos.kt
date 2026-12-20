@@ -15,7 +15,8 @@ internal data class MateriaFotos(
     val ano: String,
     val alumnos: Map<String, String>,
     val traballos: Map<String, List<SnapshotColumna>>,
-    val idsPorTrimestre: Map<String, List<Int>> = emptyMap()
+    val idsPorTrimestre: Map<String, List<Int>> = emptyMap(),
+    val modificadoEn: String = ""
 )
 
 internal fun catalogoFotos(
@@ -35,7 +36,8 @@ internal fun catalogoFotos(
         .associate { it.qr_uid to "${it.nome} ${it.apelidos}".trim() }
     MateriaFotos(
         entrada.comoAsignacion(), materia.ano_academico, alumnos,
-        materia.trimestres.mapValues { (_, t) -> t.columnas.filter { it.tipo == "traballo" } }
+        materia.trimestres.mapValues { (_, t) -> t.columnas.filter { it.tipo == "traballo" } },
+        modificadoEn = materia.modificado_en
     )
 }
 
@@ -83,7 +85,8 @@ internal data class DestinoFoto(
     val alumnos get() = materia.alumnos
     fun metadatos(qr: String) = DatosFoto(
         materia.asignacion.id, materia.ano, trimestre, traballo, columnaId, columnaUid,
-        qr, alumnos.getValue(qr)
+        qr, alumnos.getValue(qr),
+        nomeMateria = materia.asignacion.materia, grupo = materia.asignacion.grupo
     )
 }
 
@@ -97,8 +100,20 @@ internal data class DatosFoto(
     val columnaUid: String?,
     val qr: String,
     val alumno: String,
-    val ficheirosPrevios: Set<Int>? = null
+    val ficheirosPrevios: Set<Int>? = null,
+    val nomeMateria: String? = null,
+    val grupo: String? = null
 ) {
+    // BoxAbalar non ten os ids da BD. As fotos de versións anteriores
+    // levan sempre un id real e poden carecer de nomeMateria e grupo.
+    fun corresponde(materia: MateriaFotos): Boolean {
+        val a = materia.asignacion
+        if (ano != materia.ano || !a.esMina) return false
+        if (asignacionId > 0 && a.id != asignacionId) return false
+        if (nomeMateria == null || grupo == null) return asignacionId > 0
+        return nomeMateria == a.materia && grupo == a.grupo
+    }
+
     fun resolverAlumno(filas: List<FilaAlumnoGradebook>): Int? =
         filas.singleOrNull { fila ->
             fila.nome_completo.trim() == alumno ||
@@ -107,8 +122,8 @@ internal data class DatosFoto(
 
     /** O id sintético da vista sen conexión nunca sae do teléfono. */
     fun resolverColumna(materia: MateriaFotos, columnas: List<ColumnaOut>): Int? {
-        if (materia.asignacion.id != asignacionId || ano != materia.ano || materia.alumnos[qr] != alumno) return null
-        val reais = columnas.filter { it.asignacion_id == asignacionId && it.tipo == "traballo" }
+        if (!corresponde(materia) || materia.alumnos[qr] != alumno) return null
+        val reais = columnas.filter { it.asignacion_id == materia.asignacion.id && it.tipo == "traballo" }
         val actuais = materia.traballos[trimestre].orEmpty()
         if (columnaId != null) {
             val nomeActual = if (columnaUid == null) traballo else {

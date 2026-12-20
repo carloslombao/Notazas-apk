@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.notazas.mobil.datos.fotos.contaFotos
 import com.notazas.mobil.datos.local.CredenciaisRemotas
 import com.notazas.mobil.datos.local.CredenciaisRemotasGardadas
 import com.notazas.mobil.datos.local.NextcloudPersoalGardado
@@ -81,6 +82,8 @@ class EscanearQrViewModel(application: Application) : AndroidViewModel(applicati
                 SesionLocal.gardar(resposta.token_acceso_remoto, usuarioCompleto, ApiClient.servidorActual())
                 CredenciaisRemotas.gardar(
                     CredenciaisRemotasGardadas(
+                        contaFotos = SesionLocal.cargar()?.contaFotos,
+                        emailDocente = resposta.email,
                         urlServidorCentro = resposta.url_servidor,
                         usuarioCentro = resposta.usuario_nextcloud,
                         tokenCentro = resposta.token,

@@ -20,7 +20,9 @@ data class CredenciaisRemotasGardadas(
     val usuarioCentro: String,
     val tokenCentro: String,
     val notazasFieldKey: String,
-    val nextcloudPersoal: NextcloudPersoalGardado?
+    val nextcloudPersoal: NextcloudPersoalGardado?,
+    val contaFotos: String? = null,
+    val emailDocente: String? = null
 )
 
 /**
@@ -50,6 +52,8 @@ object CredenciaisRemotas {
         const val FIELD_KEY = "notazas_field_key"
         const val PERSOAL_URL = "persoal_url"
         const val PERSOAL_USUARIO = "persoal_usuario"
+        const val CONTA_FOTOS = "conta_fotos"
+        const val EMAIL_DOCENTE = "email_docente"
         const val PERSOAL_TOKEN = "persoal_token"
     }
 
@@ -72,6 +76,8 @@ object CredenciaisRemotas {
             .putString(Claves.USUARIO_CENTRO, credenciais.usuarioCentro)
             .putString(Claves.TOKEN_CENTRO, credenciais.tokenCentro)
             .putString(Claves.FIELD_KEY, credenciais.notazasFieldKey)
+            .putString(Claves.CONTA_FOTOS, credenciais.contaFotos)
+            .putString(Claves.EMAIL_DOCENTE, credenciais.emailDocente)
         val persoal = credenciais.nextcloudPersoal
         if (persoal != null) {
             edicion
@@ -106,6 +112,9 @@ object CredenciaisRemotas {
             } else null
         }
 
-        CredenciaisRemotasGardadas(urlCentro, usuarioCentro, tokenCentro, fieldKey, persoal)
+        CredenciaisRemotasGardadas(
+            urlCentro, usuarioCentro, tokenCentro, fieldKey, persoal,
+            p.getString(Claves.CONTA_FOTOS, null), p.getString(Claves.EMAIL_DOCENTE, null)
+        )
     }
 }

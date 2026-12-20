@@ -204,7 +204,11 @@ fun SubirTraballosScreen(
         if (estado.paso == PasoTraballos.TRABALLO && (estado.senServidor || viewModel.pendentes > 0)) {
             Text(
                 listOfNotNull(
-                    if (estado.senServidor) "Sen conexión · Traballos gardados" else null,
+                    when {
+                        !estado.senServidor -> null
+                        estado.desdeBox -> "QR de BoxAbalar"
+                        else -> "Copia local"
+                    },
                     "Fotos pendentes de envío: ${viewModel.pendentes}"
                 ).joinToString(" · "),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -356,7 +360,7 @@ private fun PasoTraballo(
 
                     estado.columnas.isEmpty() -> item {
                         Text(
-                            if (estado.senServidor) "Non hai traballos gardados para este trimestre."
+                            if (estado.senServidor) "Non hai traballos dispoñibles neste trimestre. Actualiza cando estean sincronizados."
                             else "Aínda non hai traballos neste trimestre. Crea o primeiro.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant

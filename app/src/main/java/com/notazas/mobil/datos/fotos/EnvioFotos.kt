@@ -110,10 +110,12 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
                     revisar = true
                     continue
                 }
-                val materia = materias.single { it.asignacion.id == datos.asignacionId }
+                val materia = materias.single(datos::corresponde)
+                val idReal = materia.asignacion.id
+                check(idReal > 0)
                 val trimestre = trimestres.single { it.nome == datos.trimestre }
-                val caderno = cadernos.getOrPut(datos.asignacionId to trimestre.id) {
-                    api.verGradebookTrimestre(datos.asignacionId, trimestre.id)
+                val caderno = cadernos.getOrPut(idReal to trimestre.id) {
+                    api.verGradebookTrimestre(idReal, trimestre.id)
                 }
                 val columna = checkNotNull(datos.resolverColumna(materia, caderno.columnas))
                 val alumno = checkNotNull(datos.resolverAlumno(caderno.filas))

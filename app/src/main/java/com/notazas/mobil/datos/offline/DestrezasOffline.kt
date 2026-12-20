@@ -88,19 +88,19 @@ fun lerNotasDestrezasOffline(entrada: CacheAsignacionEntrada, trimestreNome: Str
     val columna = trimestre.columnas.firstOrNull { it.tipo == "destrezas" && idColumnaOffline(it) == columnaId }
         ?: return emptyMap()
     return entrada.snapshot.alumnado.associate { a ->
-        idAlumnoOffline(a.nome, a.apelidos) to trimestre.notaDe(claveAlumno(a.nome, a.apelidos), columna)?.valor
+        a.idLocal to trimestre.notaDe(entrada.snapshot.clave(a), columna)?.valor
     }
 }
 
 /** (idsListening, idsReading, idsSpeaking) xa marcados para ese alumno nesa proba. */
 fun lerAcertosOffline(
     entrada: CacheAsignacionEntrada, trimestreNome: String, columnaId: Int,
-    alumnoNome: String, alumnoApelidos: String
+    alumnoNome: String, alumnoApelidos: String, idEstable: Int? = null
 ): Triple<Set<Int>, Set<Int>, Set<Int>> {
     val baleiro = Triple(emptySet<Int>(), emptySet<Int>(), emptySet<Int>())
     val trimestre = entrada.snapshot.trimestres[trimestreNome] ?: return baleiro
     val columna = trimestre.columnas.firstOrNull { it.tipo == "destrezas" && idColumnaOffline(it) == columnaId } ?: return baleiro
-    val nota = trimestre.notaDe(claveAlumno(alumnoNome, alumnoApelidos), columna) ?: return baleiro
+    val nota = trimestre.notaDe(entrada.snapshot.claveEdicion(idEstable, alumnoNome, alumnoApelidos), columna) ?: return baleiro
     return Triple(
         nota.acertos_listening.orEmpty().map { idPalabraOffline(it) }.toSet(),
         nota.acertos_reading.orEmpty().map { idPalabraOffline(it) }.toSet(),
@@ -117,7 +117,7 @@ fun gardarDestrezaOffline(
     alumnoApelidos: String,
     idsListening: Set<Int>,
     idsReading: Set<Int>,
-    idsSpeaking: Set<Int>
+    idsSpeaking: Set<Int>, idEstable: Int? = null
 ): Pair<CacheAsignacionEntrada, Double?> {
     val trimestreActual = entrada.snapshot.trimestres[trimestreNome] ?: SnapshotTrimestre()
     val columna = trimestreActual.columnas.firstOrNull { it.tipo == "destrezas" && idColumnaOffline(it) == columnaId }
@@ -131,7 +131,7 @@ fun gardarDestrezaOffline(
         textosListening.size, textosReading.size, textosSpeaking.size
     )
 
-    val clave = claveAlumno(alumnoNome, alumnoApelidos)
+    val clave = entrada.snapshot.claveEdicion(idEstable, alumnoNome, alumnoApelidos)
     val existente = trimestreActual.notaDe(clave, columna)
     val ahora = horaIsoUtcEstiloPython()
 

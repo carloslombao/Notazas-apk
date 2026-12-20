@@ -137,7 +137,8 @@ internal data class DatosFoto(
     }
 
     fun resolverAlumno(filas: List<FilaAlumnoGradebook>): Int? =
-        filas.singleOrNull { fila ->
+        if (filas.any { !it.qr_uid.isNullOrBlank() }) filas.singleOrNull { it.qr_uid == qr }?.alumno_id
+        else filas.singleOrNull { fila ->
             fila.nome_completo.trim() == alumno ||
                 fila.nome_completo.split(",", limit = 2).reversed().joinToString(" ") { it.trim() } == alumno
         }?.alumno_id

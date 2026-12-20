@@ -82,17 +82,13 @@ private fun palabraMarcadaGanaRemoto(localMarcada: Boolean, tLocal: String?, rem
 // ==================== punto de entrada ====================
 
 fun fusionarSnapshots(local: SnapshotAsignacion, remoto: SnapshotAsignacion, agora: String = horaIsoUtcEstiloPython()): SnapshotAsignacion {
+    val (a, b) = local.conciliar(remoto)
+    return fusionarIdentificados(a, b, agora)
+}
+
+private fun fusionarIdentificados(local: SnapshotAsignacion, remoto: SnapshotAsignacion, agora: String): SnapshotAsignacion {
     val lapidas = fusionarLapidas(local.borrados, remoto.borrados)
-
-    // A data de nacemento ven do servidor (o móbil nunca a edita): se BoxAbalar ten unha, gana
-    // (tamén se o servidor a corrixiu); se non, consérvase a local.
-    val remotoPorClave = remoto.alumnado.associateBy { claveAlumno(it.nome, it.apelidos) }
-    val clavesVistas = local.alumnado.map { claveAlumno(it.nome, it.apelidos) }.toMutableSet()
-    val alumnado = local.alumnado.map { a ->
-        val dataRemota = remotoPorClave[claveAlumno(a.nome, a.apelidos)]?.data_nacemento?.takeIf { it.isNotBlank() }
-        if (dataRemota != null) a.copy(data_nacemento = dataRemota) else a
-    } + remoto.alumnado.filter { clavesVistas.add(claveAlumno(it.nome, it.apelidos)) }
-
+    val alumnado = local.alumnado
     val nomesTrimestre = (local.trimestres.keys + remoto.trimestres.keys).toList()
     val trimestres = nomesTrimestre.associateWith { nome ->
         fusionarTrimestre(nome, local.trimestres[nome] ?: SnapshotTrimestre(), remoto.trimestres[nome] ?: SnapshotTrimestre(), lapidas)

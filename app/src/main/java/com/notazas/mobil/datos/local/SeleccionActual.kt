@@ -17,6 +17,13 @@ object SeleccionActual {
     private fun prefs(contexto: Context) =
         contexto.applicationContext.getSharedPreferences(FICHEIRO, Context.MODE_PRIVATE)
 
+    fun gardarActivo(contexto: Context, orde: Int) {
+        prefs(contexto).edit().putInt("activo", orde).apply()
+    }
+
+    fun trimestreActitude(contexto: Context) =
+        trimestreOrde(contexto) ?: prefs(contexto).getInt("activo", 0).takeIf { it in 1..3 }
+
     fun asignacionId(contexto: Context): Int? =
         prefs(contexto).getInt(CLAVE_ASIGNACION, -1).takeIf { it >= 0 }
 

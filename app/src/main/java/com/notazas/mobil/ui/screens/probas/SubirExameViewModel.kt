@@ -305,7 +305,7 @@ class SubirExameViewModel : ViewModel() {
             val valorOrix = fila.recuperacions[examId.toString()]?.valor_orixinal ?: return@mapNotNull null
             RecuperacionPendente(alumnoId, fila.nome_completo, valorOrix, valorRecup, examId, recuperacionColumnaId)
         }
-        estado = estado.copy(recuperacionsPendentes = pendentes, recuperacionsResoltas = emptySet(), erroResolver = null)
+        estado = estado.copy(recuperacionsPendentes = pendentes, recuperacionsResoltas = estado.recuperacionsResoltas.intersect(pendentes.map { it.alumnoId }.toSet()), erroResolver = null)
     }
 
     fun resolverRecuperacion(pendente: RecuperacionPendente, criterio: String) {
@@ -369,7 +369,7 @@ class SubirExameViewModel : ViewModel() {
     fun cambiarNotaAsignar(texto: String) {
         // Admite coma ou punto decimal, só díxitos.
         if (texto.isEmpty() || texto.matches(Regex("^\\d{0,2}([.,]\\d{0,2})?$"))) {
-            estado = estado.copy(notaAsignar = texto)
+            estado = estado.copy(notaAsignar = texto, erroAsignar = null)
         }
     }
 
@@ -379,6 +379,10 @@ class SubirExameViewModel : ViewModel() {
         val columnaId = estado.columnaSeleccionadaId ?: return
         val nota = estado.notaAsignar.replace(",", ".").toDoubleOrNull()
         if (estado.asignando) return
+        if (estado.notaAsignar.isNotBlank() && (nota == null || nota !in 0.0..10.0)) {
+            estado = estado.copy(erroAsignar = "Escribe unha nota de 0 a 10 ou deixa o campo baleiro.")
+            return
+        }
         estado = estado.copy(asignando = true, erroAsignar = null)
         viewModelScope.launch {
             try {

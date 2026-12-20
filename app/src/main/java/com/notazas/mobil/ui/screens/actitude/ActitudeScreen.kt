@@ -89,7 +89,7 @@ fun ActitudeScreen(viewModel: ActitudeViewModel = viewModel()) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Fóra do colexio — traballando sen conexión, sincronizarase soa",
+                    "Sen servidor · ${estado.trimestre?.nome ?: "Escolle o trimestre"}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onTertiaryContainer
                 )
@@ -105,6 +105,12 @@ fun ActitudeScreen(viewModel: ActitudeViewModel = viewModel()) {
                 seleccionado = estado.asignacionSeleccionada,
                 onSeleccionar = viewModel::seleccionarAsignacion
             )
+            estado.trimestres.forEach { t ->
+                androidx.compose.material3.FilterChip(
+                    selected = t == estado.trimestre, onClick = { viewModel.seleccionarTrimestre(t) },
+                    label = { Text("${t.orde}º trim.") }
+                )
+            }
             SelectorSemana(
                 semanas = estado.semanas,
                 seleccionada = estado.semanaSeleccionada,
@@ -319,12 +325,15 @@ private fun FollaActitudeSheet(
     onGardarESeguinte: () -> Unit,
     onPechar: () -> Unit
 ) {
-    val estadoSheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val orixinal = androidx.compose.runtime.remember(folla.alumnoId) { folla }
+    val (estadoSheet, tentarPeche) = com.notazas.mobil.ui.componentes.pecheAvaliacion(
+        folla != orixinal, gardando, onPechar
+    )
     val animar = animacionsActivadas()
     val haiSeguinte = folla.posicion < folla.total
 
     ModalBottomSheet(
-        onDismissRequest = onPechar,
+        onDismissRequest = tentarPeche,
         sheetState = estadoSheet,
         containerColor = MaterialTheme.colorScheme.surface
     ) {

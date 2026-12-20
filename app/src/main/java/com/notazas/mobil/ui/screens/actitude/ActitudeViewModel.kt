@@ -14,6 +14,7 @@ import com.notazas.mobil.datos.modelos.Asignacion
 import com.notazas.mobil.datos.modelos.DetalleActitudeIn
 import com.notazas.mobil.datos.modelos.FilaAlumnoGradebook
 import com.notazas.mobil.datos.modelos.Trimestre
+import com.notazas.mobil.datos.local.SeleccionActual
 import com.notazas.mobil.datos.offline.ASPECTOS_POR_DEFECTO
 import com.notazas.mobil.datos.offline.CacheOffline
 import com.notazas.mobil.datos.offline.TRIMESTRES_OFFLINE
@@ -63,6 +64,7 @@ data class ActitudeUiState(
     val modoFoiraDeLina: Boolean = false,
     val grupos: List<Asignacion> = emptyList(),
     val asignacionSeleccionada: Asignacion? = null,
+    val trimestres: List<Trimestre> = emptyList(),
     val trimestre: Trimestre? = null,
     val aspectos: List<AspectoActitudeOut> = emptyList(),
     val semanas: List<SemanaCurso> = emptyList(),
@@ -97,17 +99,20 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 val asignacions = ApiClient.servizo.listarAsignacions()
-                val trimestres = ApiClient.servizo.listarTrimestres()
+                val trimestres = ApiClient.servizo.listarTrimestres().filter { it.orde in 1..3 }.sortedBy { it.orde }
+                val activo = trimestres.firstOrNull { it.activo }
+                if (activo != null) SeleccionActual.gardarActivo(getApplication(), activo.orde)
                 val aspectos = ApiClient.servizo.listarAspectosActitude().sortedBy { it.orde }
                 val semanas = xerarSemanasCurso()
                 val grupos = gruposPropios(asignacions)
-                val asignacion = grupos.firstOrNull()
+                val asignacion = grupos.firstOrNull { it.grupo == SeleccionActual.grupoNome(getApplication()) } ?: grupos.firstOrNull()
 
                 estado = estado.copy(
                     modoFoiraDeLina = false,
                     grupos = grupos,
                     asignacionSeleccionada = asignacion,
-                    trimestre = trimestres.firstOrNull { it.activo } ?: trimestres.minByOrNull { it.orde },
+                    trimestres = trimestres,
+                    trimestre = activo ?: trimestres.firstOrNull(),
                     aspectos = aspectos,
                     semanas = semanas,
                     semanaSeleccionada = semanas.semanaActual()
@@ -142,14 +147,15 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
 
         val aspectos = (CacheOffline.lerAspectos(contexto) ?: ASPECTOS_POR_DEFECTO).sortedBy { it.orde }
         val grupos = entradas.map { it.comoAsignacion() }.distinctBy { it.grupo_id }.ordenadosPorNome { it.grupo }
-        val asignacion = grupos.firstOrNull()
+        val asignacion = grupos.firstOrNull { it.grupo == SeleccionActual.grupoNome(getApplication()) } ?: grupos.firstOrNull()
         val semanas = xerarSemanasCurso()
 
         estado = estado.copy(
             modoFoiraDeLina = true,
             grupos = grupos,
             asignacionSeleccionada = asignacion,
-            trimestre = TRIMESTRES_OFFLINE.firstOrNull(),
+            trimestres = TRIMESTRES_OFFLINE,
+            trimestre = TRIMESTRES_OFFLINE.singleOrNull { it.orde == SeleccionActual.trimestreActitude(contexto) },
             aspectos = aspectos,
             semanas = semanas,
             semanaSeleccionada = semanas.semanaActual(),
@@ -193,7 +199,15 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
 
     // ---------- Comúns (en liña e offline) ----------
 
+    fun seleccionarTrimestre(t: Trimestre) {
+        if (estado.gardando || estado.trimestre == t) return
+        SeleccionActual.gardarTrimestre(getApplication(), t.orde)
+        estado = estado.copy(trimestre = t, avaliacions = emptyMap())
+        if (estado.modoFoiraDeLina) cargarAvaliacionsOffline() else cargarAvaliacions()
+    }
+
     fun seleccionarAsignacion(asignacion: Asignacion) {
+        SeleccionActual.gardarGrupo(getApplication(), asignacion.grupo)
         estado = estado.copy(asignacionSeleccionada = asignacion)
         if (estado.modoFoiraDeLina) {
             viewModelScope.launch {
@@ -248,12 +262,28 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
         estado = estado.copy(avaliacions = emptyMap(), cargandoAvaliacions = true, erro = null)
 
         traballoAvaliacions = viewModelScope.launch {
+            val trimestre = estado.trimestre ?: return@launch
+            try {
+                val semanaGrupo = ApiClient.servizo.semanaGrupo(asignacion.id, trimestre.id, semana.codigo)
+                    .associateBy { it.alumno_id }
+                estado = estado.copy(avaliacions = alumnos.associate { it.alumno_id to semanaGrupo[it.alumno_id] },
+                    cargandoAvaliacions = false)
+                return@launch
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e !is HttpException || e.code() !in listOf(404, 405)) {
+                    estado = estado.copy(cargandoAvaliacions = false, erro = "Non se puido cargar a semana. Téntao de novo.")
+                    return@launch
+                }
+            }
+            // Compatibilidade con servidores anteriores.
             val resultados = coroutineScope {
                 alumnos.map { alumno ->
                     async {
                         try {
                             val el = ApiClient.servizo.verSemanaConcreta(asignacion.id, alumno.alumno_id, semana.codigo)
-                            Triple(alumno.alumno_id, true, el.comoAvaliacion())
+                            Triple(alumno.alumno_id, true, el.comoAvaliacion()?.takeIf { it.trimestre_id == trimestre.id })
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -276,6 +306,11 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
     // ---------- Panel de rexistro (bottom sheet) ----------
 
     fun abrirFolla(alumnoId: Int) {
+        val trimestreActual = estado.trimestre
+        if (trimestreActual == null) {
+            estado = estado.copy(erro = "Escolle o trimestre antes de avaliar.")
+            return
+        }
         val indice = estado.alumnos.indexOfFirst { it.alumno_id == alumnoId }
         if (indice < 0) return
 
@@ -292,7 +327,9 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 val el = ApiClient.servizo.verSemanaConcreta(asignacion.id, alumnoId, semana.codigo)
-                val existente = el.comoAvaliacion()
+                if (estado.trimestre != trimestreActual || estado.semanaSeleccionada != semana ||
+                    estado.asignacionSeleccionada != asignacion) return@launch
+                val existente = el.comoAvaliacion()?.takeIf { it.trimestre_id == trimestreActual.id }
                 estado = estado.copy(avaliacions = estado.avaliacions + (alumnoId to existente))
                 mostrarFolla(indice, existente)
             } catch (e: CancellationException) {
@@ -400,17 +437,18 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
         estado = estado.copy(gardando = true, erroGardar = null)
 
         viewModelScope.launch {
-            val (entradaNova, resultado) = aplicarGardadoActitudeOffline(
-                entrada = entrada,
-                trimestreNome = trimestre.nome,
-                alumnoNome = nome,
-                alumnoApelidos = apelidos,
-                semanaCodigo = semana.codigo,
-                valoresPorAspectoId = folla.valores,
-                observacions = folla.observacions.ifBlank { null },
-                aspectos = estado.aspectos
-            )
-            gardarLocalPendente(getApplication(), entradaNova)
+            val entradaNova = try {
+                gardarLocalPendente(getApplication(), entrada) { actual ->
+                    aplicarGardadoActitudeOffline(actual, trimestre.nome, nome, apelidos, semana.codigo,
+                        folla.valores, folla.observacions.ifBlank { null }, estado.aspectos, folla.alumnoId).first
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                estado = estado.copy(gardando = false, erroGardar = "Non se gardou. Revisa a matrícula e o espazo libre.")
+                return@launch
+            }
+            val resultado = lerAvaliacionsOffline(entradaNova, trimestre.nome, semana.codigo, estado.aspectos)[folla.alumnoId]
             entradaOfflineActual = entradaNova
             estado = estado.copy(
                 gardando = false,

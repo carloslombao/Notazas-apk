@@ -31,6 +31,8 @@ import com.notazas.mobil.datos.offline.etiquetaDatosOffline
 import com.notazas.mobil.datos.offline.gardarCriterioRecuperacionOffline
 import com.notazas.mobil.datos.offline.gardarDestrezaOffline
 import com.notazas.mobil.datos.offline.gardarLocalPendente
+import com.notazas.mobil.datos.offline.clave
+import com.notazas.mobil.datos.offline.notaDe
 import com.notazas.mobil.datos.offline.gardarNotaOffline
 import com.notazas.mobil.datos.offline.lerAcertosOffline
 import com.notazas.mobil.datos.offline.notaDestrezaPalabras
@@ -365,11 +367,36 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
 
     // ---------- Edición de notas ----------
 
+    private data class CambioNota(val materia: Int, val columna: Int, val alumno: Int,
+        val trimestre: Int, val anterior: Double?, val novo: Double?, val nome: String)
+    private var cambio by mutableStateOf<CambioNota?>(null)
+    val desfacerNome: String? get() = cambio?.takeIf {
+        it.trimestre == estado.trimestreSeleccionado?.id && estado.materia(it.materia) != null
+    }?.nome
+
+    fun desfacerNota() {
+        val c = cambio ?: return
+        if (desfacerNome == null || estado.gardando) return
+        gardarNota(c.materia, c.columna, c.alumno, c.anterior, desfacer = true)
+    }
+
     /** Garda a nota dunha columna (exame, traballo ou recuperación) dunha materia.
      * `onFeito` só se chama se se gardou ben. */
-    fun gardarNota(asignacionId: Int, columnaId: Int, alumnoId: Int, valor: Double?, onFeito: () -> Unit = {}) {
+    fun gardarNota(asignacionId: Int, columnaId: Int, alumnoId: Int, valor: Double?, desfacer: Boolean = false, onFeito: () -> Unit = {}) {
         if (estado.gardando) return
         val trimestre = estado.trimestreSeleccionado ?: return
+        val fila = estado.materia(asignacionId)?.filas?.singleOrNull { it.alumno_id == alumnoId } ?: return
+        val recuperacion = fila.recuperacions.values.flatMap { it.opcions }.firstOrNull { it.columna_id == columnaId }
+        val orixinal = fila.recuperacions[columnaId.toString()]
+        val anterior = when {
+            recuperacion != null -> recuperacion.valor
+            orixinal != null -> orixinal.valor_orixinal
+            else -> fila.notas[columnaId.toString()]
+        }
+        val previo = cambio
+        fun comprobar(valorReal: Double?) {
+            if (desfacer && (previo == null || valorReal != previo.novo)) error("A nota cambiou. Actualiza o caderno.")
+        }
         estado = estado.copy(gardando = true, erroGardar = null)
 
         viewModelScope.launch {
@@ -382,9 +409,15 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
                         estado = estado.copy(gardando = false, erroGardar = "Non se atopou a columna ou o alumno.")
                         return@launch
                     }
-                    val nova = gardarNotaOffline(entrada, trimestre.nome, columna, alumno.nome, alumno.apelidos, valor)
+                    val nova = gardarLocalPendente(getApplication(), entrada) { actual ->
+                        val col = checkNotNull(columnaOfflinePorId(actual, trimestre.nome, columnaId))
+                        val clave = actual.snapshot.clave(checkNotNull(alumnoOfflinePorId(actual, alumnoId)))
+                        comprobar(actual.snapshot.trimestres[trimestre.nome]?.notaDe(clave, col)?.valor)
+                        gardarNotaOffline(actual, trimestre.nome, col, alumno.nome, alumno.apelidos, valor, alumnoId)
+                    }
                     gardarOfflineYRefrescar(nova)
                 } else {
+                    if (desfacer) comprobar(ApiClient.servizo.verNotaSimple(columnaId, alumnoId).valor)
                     val info = estado.materia(asignacionId)?.filas?.firstOrNull { it.alumno_id == alumnoId }
                         ?.recuperacions?.get(columnaId.toString())
                     // O backend sobrescribe sempre o criterio: hai que reenviar o actual.
@@ -398,12 +431,16 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
                     estado = estado.copy(gardando = false, ultimoGardado = Triple(asignacionId, columnaId, alumnoId))
                     refrescarMateriaOnline(asignacionId)
                 }
+                cambio = if (desfacer || anterior == valor) null else
+                    CambioNota(asignacionId, columnaId, alumnoId, trimestre.id, anterior, valor, fila.nome_completo)
+                if (desfacer) estado = estado.copy(aviso = "Nota restaurada.", ultimoGardado = null)
                 onFeito()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("CadernoViewModel", "Erro gardando nota", e)
-                estado = estado.copy(gardando = false, erroGardar = mensaxeErroGardar(e))
+                val aviso = if (desfacer) "Non se puido desfacer. Revisa a nota actual." else mensaxeErroGardar(e)
+                estado = estado.copy(gardando = false, erroGardar = aviso, aviso = aviso)
             }
         }
     }
@@ -425,10 +462,12 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
                         estado = estado.copy(gardando = false, erroGardar = "Non se atopou o exame ou o alumno.")
                         return@launch
                     }
-                    val elixida = columnaElixidaId?.let { columnaOfflinePorId(entrada, trimestre.nome, it) }
-                    val nova = gardarCriterioRecuperacionOffline(
-                        entrada, trimestre.nome, exame, alumno.nome, alumno.apelidos, criterio, elixida
-                    )
+                    val nova = gardarLocalPendente(getApplication(), entrada) { actual ->
+                        val col = checkNotNull(columnaOfflinePorId(actual, trimestre.nome, exameId))
+                        val elixida = columnaElixidaId?.let { checkNotNull(columnaOfflinePorId(actual, trimestre.nome, it)) }
+                        gardarCriterioRecuperacionOffline(actual, trimestre.nome, col, alumno.nome, alumno.apelidos,
+                            criterio, elixida, alumnoId)
+                    }
                     gardarOfflineYRefrescar(nova)
                 } else {
                     // Reenvíase o valor orixinal actual: o backend sobrescribe `valor`.
@@ -454,7 +493,6 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun gardarOfflineYRefrescar(nova: CacheAsignacionEntrada) {
-        gardarLocalPendente(getApplication(), nova)
         entradasOffline = entradasOffline.map { if (it.asignacion_id == nova.asignacion_id) nova else it }
         estado = estado.copy(gardando = false)
         val grupo = estado.grupoSeleccionado
@@ -569,7 +607,7 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
             viewModelScope.launch {
                 val entrada = entradaFresca(asignacionId) ?: return@launch
                 val alumno = alumnoOfflinePorId(entrada, alumnoId) ?: return@launch
-                val (listening, reading, speaking) = lerAcertosOffline(entrada, trimestre.nome, columna.id, alumno.nome, alumno.apelidos)
+                val (listening, reading, speaking) = lerAcertosOffline(entrada, trimestre.nome, columna.id, alumno.nome, alumno.apelidos, alumnoId)
                 mostrarFolla(asignacionId, columnaId, alumnoId, listening.toList(), reading.toList(), speaking.toList())
             }
             return
@@ -594,7 +632,9 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
         asignacionId: Int, columnaId: Int, alumnoId: Int,
         listening: List<Int>, reading: List<Int>, speaking: List<Int>
     ) {
-        val indice = estado.alumnos.indexOfFirst { it.alumnoId == alumnoId }
+        val matricula = estado.materia(asignacionId)?.filas.orEmpty().map { it.alumno_id }.toSet()
+        val lista = estado.alumnos.filter { it.alumnoId in matricula }
+        val indice = lista.indexOfFirst { it.alumnoId == alumnoId }
         if (indice < 0) {
             estado = estado.copy(cargandoFolla = false)
             return
@@ -608,7 +648,7 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
             cargandoFolla = false,
             follaAsignacionId = asignacionId,
             follaColumnaId = columnaId,
-            folla = FollaDestrezas(alumnoId, estado.alumnos[indice].nomeCompleto, indice + 1, estado.alumnos.size, verdes),
+            folla = FollaDestrezas(alumnoId, lista[indice].nomeCompleto, indice + 1, lista.size, verdes),
             erroGardar = null
         )
     }
@@ -648,10 +688,12 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
                     val entrada = entradaFresca(asignacionId) ?: error("Sen datos da materia")
                     val columna = estado.materia(asignacionId)?.columnas?.first { it.id == columnaId } ?: error("Columna non atopada")
                     val alumno = alumnoOfflinePorId(entrada, folla.alumnoId) ?: error("Alumno non atopado")
-                    val (nova, _) = gardarDestrezaOffline(
-                        entrada, trimestre.nome, columna.id, alumno.nome, alumno.apelidos,
-                        ids(Destreza.LISTENING).toSet(), ids(Destreza.READING).toSet(), ids(Destreza.SPEAKING).toSet()
-                    )
+                    val nova = gardarLocalPendente(getApplication(), entrada) { actual ->
+                        checkNotNull(columnaOfflinePorId(actual, trimestre.nome, columnaId))
+                        gardarDestrezaOffline(actual, trimestre.nome, columna.id, alumno.nome, alumno.apelidos,
+                            ids(Destreza.LISTENING).toSet(), ids(Destreza.READING).toSet(),
+                            ids(Destreza.SPEAKING).toSet(), folla.alumnoId).first
+                    }
                     gardarOfflineYRefrescar(nova)
                 } else {
                     ApiClient.servizo.gardarDestrezaPalabras(
@@ -667,7 +709,8 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
                 }
                 estado = estado.copy(ultimoGardado = Triple(asignacionId, columnaId, folla.alumnoId))
                 // `posicion` empeza en 1, así que coincide co índice do seguinte.
-                val seguinte = estado.alumnos.getOrNull(folla.posicion)
+                val matricula = estado.materia(asignacionId)?.filas.orEmpty().map { it.alumno_id }.toSet()
+                val seguinte = estado.alumnos.filter { it.alumnoId in matricula }.getOrNull(folla.posicion)
                 if (paraSeguinte && seguinte != null) abrirFollaDestrezas(asignacionId, columnaId, seguinte.alumnoId) else pecharFolla()
             } catch (e: CancellationException) {
                 throw e

@@ -14,7 +14,7 @@ import com.notazas.mobil.datos.offline.CacheAsignacionEntrada
 import com.notazas.mobil.datos.offline.CacheOffline
 import com.notazas.mobil.datos.offline.comoAsignacion
 import com.notazas.mobil.datos.offline.etiquetaDatosOffline
-import com.notazas.mobil.datos.offline.idAlumnoOffline
+import com.notazas.mobil.datos.offline.idLocal
 import com.notazas.mobil.datos.rede.ApiClient
 import com.notazas.mobil.datos.util.ordenadosPorNome
 import kotlinx.coroutines.CancellationException
@@ -101,7 +101,7 @@ class AlumnadoViewModel(application: Application) : AndroidViewModel(application
         }
         val alumnos = entrada.snapshot.alumnado.map {
             FilaAlumnoGradebook(
-                alumno_id = idAlumnoOffline(it.nome, it.apelidos),
+                alumno_id = it.idLocal,
                 nome_completo = "${it.apelidos}, ${it.nome}"
             )
         }.ordenadosPorNome { it.nome_completo }

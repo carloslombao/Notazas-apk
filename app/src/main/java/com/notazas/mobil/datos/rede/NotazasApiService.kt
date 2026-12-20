@@ -96,6 +96,13 @@ interface NotazasApiService {
     // nesa semana. O converter non decodifica "null" a un tipo non
     // anulable, así que recibimos JsonElement e interpretámolo nós
     // (ver ActitudeViewModel).
+    @GET("actitude/grupo/{id}/{trimestre}/{semana}")
+    suspend fun semanaGrupo(@Path("id") id: Int, @Path("trimestre") trimestre: Int,
+        @Path("semana") semana: Int): List<ActitudeSemanalOut>
+
+    @GET("traballos/recibo/{columna}/{referencia}")
+    suspend fun reciboFoto(@Path("columna") columna: Int, @Path("referencia") referencia: String): FicheiroSubidoOut?
+
     @GET("actitude/semanal-por-codigo/{asignacionId}/{alumnoId}/{codigoSemana}")
     suspend fun verSemanaConcreta(
         @Path("asignacionId") asignacionId: Int,
@@ -164,7 +171,8 @@ interface NotazasApiService {
     suspend fun importarFoto(
         @Part imaxe: MultipartBody.Part,
         @Part("qr_uid") qr: RequestBody,
-        @Part("columna_id") columna: RequestBody
+        @Part("columna_id") columna: RequestBody,
+        @Part("referencia") referencia: RequestBody
     ): FicheiroSubidoOut
 
     @POST("traballos/asignar-manual")

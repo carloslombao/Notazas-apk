@@ -209,6 +209,7 @@ fun NotasAlumnoScreen(
     var traballoAberto by remember(alumnoId) { mutableStateOf<ColumnaOut?>(null) }
     var pdfAberto by remember { mutableStateOf<PdfAberto?>(null) }
     // Materias co desglose da nota desplegado (por id de asignación).
+    var senAvaliar by rememberSaveable { mutableStateOf(false) }
     val expandidas = remember { mutableStateMapOf<Int, Boolean>() }
 
     // PDFs, fotos e actitude do alumno (cada vez que cambia alumno, grupo ou trimestre).
@@ -303,6 +304,17 @@ fun NotasAlumnoScreen(
             }
         }
 
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.FilterChip(
+                    selected = senAvaliar, onClick = { senAvaliar = !senAvaliar },
+                    label = { Text("Só sen avaliar") }
+                )
+                viewModel.desfacerNome?.let { nome ->
+                    TextButton(onClick = viewModel::desfacerNota, enabled = !estado.gardando) { Text("Desfacer · $nome") }
+                }
+            }
+        }
         // ----- Nota final de cada materia -----
         item { ResumoNotasFinais(materiasAlumno, estado::corDe) }
 
@@ -323,7 +335,7 @@ fun NotasAlumnoScreen(
             val asignacionId = materia.asignacion.id
             val nomeMateria = materia.asignacion.materia
             val cor = estado.corDe(nomeMateria)
-            val columnas = materia.columnas
+            val columnas = materia.columnas.filter { !senAvaliar || fila.notas[it.id.toString()] == null }
             val exames = columnas.filter { it.tipo == "exame" }
             val traballos = columnas.filter { it.tipo == "traballo" }
             val destrezas = columnas.filter { it.tipo == "destrezas" }
@@ -342,7 +354,7 @@ fun NotasAlumnoScreen(
             if (columnas.isEmpty()) {
                 item(key = "baleiro-$asignacionId") {
                     Text(
-                        "Aínda non hai probas nesta materia neste trimestre.",
+                        if (senAvaliar) "Sen probas pendentes." else "Aínda non hai probas nesta materia neste trimestre.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 4.dp)
@@ -416,7 +428,10 @@ fun NotasAlumnoScreen(
             materiaEd?.columnas?.firstOrNull { it.id == ed.columnaId }?.let { c -> filaEd?.let { valorEditable(it, c) } }
         }
         val indice = estado.alumnos.indexOfFirst { it.alumnoId == ed.alumnoId }
-        val seguinte = estado.alumnos.getOrNull(indice + 1)
+        val seguinte = estado.alumnos.drop(indice + 1).firstOrNull { a ->
+            materiaEd?.filas?.any { f -> f.alumno_id == a.alumnoId &&
+                (!senAvaliar || f.notas[ed.columnaId.toString()] == null) } == true
+        }
 
         TeclasNotaSheet(
             clave = Triple(ed.asignacionId, ed.alumnoId, ed.columnaId),
@@ -1210,9 +1225,12 @@ private fun TeclasNotaSheet(
     val valorActual = notaDeTexto(texto)
     val cor = corNota(valorActual, MaterialTheme.colorScheme)
 
+    val (estadoSheet, tentarPeche) = com.notazas.mobil.ui.componentes.pecheAvaliacion(
+        texto != textoDeNota(inicial), gardando, onPechar
+    )
     ModalBottomSheet(
-        onDismissRequest = onPechar,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        onDismissRequest = tentarPeche,
+        sheetState = estadoSheet,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1224,7 +1242,7 @@ private fun TeclasNotaSheet(
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onPechar) { Icon(Icons.Filled.Close, contentDescription = "Pechar") }
+                IconButton(onClick = tentarPeche) { Icon(Icons.Filled.Close, contentDescription = "Pechar") }
             }
 
             Row(

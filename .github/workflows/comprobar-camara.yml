@@ -1,0 +1,22 @@
+name: Comprobar cámara horizontal
+on:
+  push:
+    branches: [codex/melloras-aula]
+permissions:
+  contents: read
+jobs:
+  comprobar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Usar a réplica de Maven Central de Google nesta comprobación
+        run: |
+          sed -i '/^        mavenCentral()/i\        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }' settings.gradle.kts
+      - run: bash gradlew testDebugUnitTest compileReleaseKotlin assembleDebug assembleDebugAndroidTest --console=plain -Dorg.gradle.jvmargs=-Xmx4g

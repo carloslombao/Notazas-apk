@@ -159,7 +159,15 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
         // Se a resposta se perdeu e apareceu unha foto, pedir comprobación
         // antes de duplicala ou de borrar a única copia do teléfono.
         if (datos.ficheirosPrevios != null && (ids - datos.ficheirosPrevios).isNotEmpty()) {
-            almacen.marcarParaRevisar(ficheiro)
+            val recibo = try {
+                api.reciboFoto(columna, ficheiro.nameWithoutExtension)
+            } catch (e: HttpException) {
+                if (e.code() != 404) throw e
+                null
+            }
+            if (recibo?.alumno_id == alumno && recibo.ficheiro_id in ids) {
+                check(ficheiro.delete())
+            } else almacen.marcarParaRevisar(ficheiro)
             return
         }
         if (datos.ficheirosPrevios == null) {
@@ -169,7 +177,8 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
             "imaxe", "${ficheiro.nameWithoutExtension}.jpg", jpeg.toRequestBody("image/jpeg".toMediaType())
         )
         val texto = "text/plain".toMediaType()
-        val resposta = api.importarFoto(parte, datos.qr.toRequestBody(texto), columna.toString().toRequestBody(texto))
+        val resposta = api.importarFoto(parte, datos.qr.toRequestBody(texto), columna.toString().toRequestBody(texto),
+            ficheiro.nameWithoutExtension.toRequestBody(texto))
         check(resposta.alumno_id == alumno && resposta.ficheiro_id != null)
         check(ficheiro.delete())
     }

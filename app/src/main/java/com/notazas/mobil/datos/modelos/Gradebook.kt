@@ -55,7 +55,8 @@ data class FilaAlumnoGradebook(
     // Valor efectivo (nos exames, ten en conta a recuperación elixida).
     val notas: Map<String, Double?> = emptyMap(),
     // Chave = id da columna de exame (como texto).
-    val recuperacions: Map<String, RecuperacionInfo> = emptyMap()
+    val recuperacions: Map<String, RecuperacionInfo> = emptyMap(),
+    val qr_uid: String? = null
 )
 
 @Serializable

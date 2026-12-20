@@ -100,16 +100,27 @@ fun SubirExameScreen(
         if (uri != null) viewModel.subirPdf(contexto, uri)
     }
 
-    val atras = {
+    var confirmar by rememberSaveable { mutableStateOf(false) }
+    val rematar = { viewModel.reiniciar(); onSair() }
+    val atras: () -> Unit = {
         when (estado.paso) {
             PasoExame.PROBA -> onSair()
             PasoExame.SUBINDO -> Unit
-            PasoExame.RESULTADO -> {
-                viewModel.reiniciar()
-                onSair()
+            PasoExame.RESULTADO -> when {
+                estado.asignando || estado.resolvendoRecuperacion.isNotEmpty() -> Unit
+                estado.paxinasSenAsignar > 0 || estado.resultados.any { it.pendente_id != null } ||
+                    estado.recuperacionsPendentes.any { it.alumnoId !in estado.recuperacionsResoltas } -> confirmar = true
+                else -> rematar()
             }
         }
     }
+    if (confirmar) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmar = false },
+        title = { Text("Queda traballo por revisar") },
+        text = { Text("Hai páxinas sen asignar ou recuperacións sen resolver. Queres saír igualmente?") },
+        confirmButton = { TextButton(onClick = { confirmar = false }) { Text("Revisar") } },
+        dismissButton = { TextButton(onClick = { confirmar = false; rematar() }) { Text("Saír") } }
+    )
     BackHandler(onBack = atras)
 
     Column(Modifier.fillMaxSize()) {
@@ -158,10 +169,7 @@ fun SubirExameScreen(
                 onAsignar = viewModel::abrirAsignar,
                 onVerPdf = { viewModel.verPdfPendente(contexto, it) },
                 onResolver = viewModel::resolverRecuperacion,
-                onRematar = {
-                    viewModel.reiniciar()
-                    onSair()
-                }
+                onRematar = atras
             )
         }
     }

@@ -21,12 +21,9 @@ private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
  * "Sincronizar" en Axustes, ao pechar sesión, ou automaticamente ao
  * abrir a app se quedara algo sen subir dunha vez anterior.
  */
-suspend fun gardarLocalPendente(contexto: Context, entrada: CacheAsignacionEntrada) {
-    CacheOffline.gardarAsignacion(contexto, entrada)
-    CacheOffline.marcarPendente(contexto, entrada.asignacion_id)
-}
+suspend fun gardarLocalPendente(contexto: Context, entrada: CacheAsignacionEntrada,
+    cambio: (CacheAsignacionEntrada) -> CacheAsignacionEntrada) = CacheOffline.actualizar(contexto, entrada, cambio)
 
-/** Resultado de sincronizar TODAS as asignacións pendentes dunha vez. */
 data class ResultadoSincronizacion(
     val totalPendentes: Int,
     val sincronizadas: Int,
@@ -61,7 +58,7 @@ private suspend fun sincronizarAsignacions(contexto: Context, soPendentes: Boole
     val pendentesIds = if (soPendentes) {
         CacheOffline.listarPendentesIds(contexto)
     } else {
-        CacheOffline.listarAsignacionsCacheadas(contexto).map { it.asignacion_id }
+        CacheOffline.listarAsignacionsCacheadas(contexto).map { it.asignacion_id }.toSet() + CacheOffline.listarPendentesIds(contexto)
     }
     if (pendentesIds.isEmpty()) return ResultadoSincronizacion(0, 0, emptyList())
 
@@ -78,8 +75,8 @@ private suspend fun sincronizarAsignacions(contexto: Context, soPendentes: Boole
     val erros = mutableListOf<String>()
     for (asignacionId in pendentesIds) {
         val entrada = CacheOffline.lerAsignacion(contexto, asignacionId)
-        if (entrada == null) {
-            CacheOffline.limparPendente(contexto, asignacionId) // nada que subir xa
+        if (entrada == null || entrada.contaLocal != credenciais.contaFotos) {
+            erros.add("Materia $asignacionId sen lectura fiable. Consérvase pendente.")
             continue
         }
         try {
@@ -87,12 +84,10 @@ private suspend fun sincronizarAsignacions(contexto: Context, soPendentes: Boole
             val fusionado = fusionarEnBoxAbalar(cliente, entrada, credenciais.notazasFieldKey)
             // Se mentres sincronizábamos se gardou algo novo no móbil, non se pisa: queda
             // pendente e na próxima volta fúsionase de novo.
-            val actual = CacheOffline.lerAsignacion(contexto, asignacionId)
-            if (actual != null && actual.snapshot.modificado_en == entrada.snapshot.modificado_en) {
-                CacheOffline.gardarAsignacion(contexto, entrada.copy(snapshot = fusionado))
-                CacheOffline.limparPendente(contexto, asignacionId)
+            if (!CacheOffline.confirmar(contexto, entrada, fusionado)) {
+                erros.add("${entrada.snapshot.materia} cambiou mentres se sincronizaba. Volve sincronizar.")
+                continue
             }
-            Log.i(TAG, "Fusionado e subido a BoxAbalar: ${entrada.ruta_webdav}")
             ok++
         } catch (e: Exception) {
             Log.w(TAG, "Non se puido sincronizar a asignación $asignacionId", e)
@@ -108,6 +103,7 @@ private suspend fun sincronizarAsignacions(contexto: Context, soPendentes: Boole
  * se pode ler ou descifrar, ABORTA: non se sobrescribe nunca un ficheiro
  * que non se entende. Devolve o snapshot fusionado que quedou subido. */
 private suspend fun fusionarEnBoxAbalar(cliente: WebDavClient, entrada: CacheAsignacionEntrada, clave: String): SnapshotAsignacion {
+    entrada.snapshot.validarIdentidades()
     repeat(3) {
         val remotoFicheiro = cliente.lerConEtag(entrada.ruta_webdav)
         var remoto: SnapshotAsignacion? = null
@@ -119,6 +115,7 @@ private suspend fun fusionarEnBoxAbalar(cliente: WebDavClient, entrada: CacheAsi
             } catch (e: Exception) {
                 throw java.io.IOException("Non se puido descifrar/entender o ficheiro de BoxAbalar; non se sobrescribe (${e.message})", e)
             }
+            check(entrada.snapshot.mesmaMateria(remoto))
             fusionarSnapshots(entrada.snapshot, remoto)
         }
 

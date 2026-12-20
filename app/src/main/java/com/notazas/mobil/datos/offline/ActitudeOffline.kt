@@ -55,7 +55,7 @@ fun idAlumnoOffline(nome: String, apelidos: String): Int = claveAlumno(nome, ape
 fun construirAlumnosOffline(entrada: CacheAsignacionEntrada): List<FilaAlumnoGradebook> =
     entrada.snapshot.alumnado.map { a ->
         FilaAlumnoGradebook(
-            alumno_id = idAlumnoOffline(a.nome, a.apelidos),
+            alumno_id = a.idLocal, qr_uid = a.qr_uid,
             nome_completo = "${a.apelidos}, ${a.nome}"
         )
     }
@@ -74,8 +74,8 @@ fun lerAvaliacionsOffline(
         .associateBy { it.alumno }
 
     return entrada.snapshot.alumnado.associate { a ->
-        val clave = claveAlumno(a.nome, a.apelidos)
-        val id = idAlumnoOffline(a.nome, a.apelidos)
+        val clave = entrada.snapshot.clave(a)
+        val id = a.idLocal
         val rexistro = rexistros[clave]
         id to rexistro?.let {
             ActitudeSemanalOut(
@@ -100,12 +100,12 @@ fun aplicarGardadoActitudeOffline(
     semanaCodigo: Int,
     valoresPorAspectoId: Map<Int, Int>,
     observacions: String?,
-    aspectos: List<AspectoActitudeOut>
+    aspectos: List<AspectoActitudeOut>, idEstable: Int? = null
 ): Pair<CacheAsignacionEntrada, ActitudeSemanalOut> {
     val aspectoNomePorId = aspectos.associateBy { it.id }
     val valoresPorNome = valoresPorAspectoId.mapNotNull { (id, valor) -> aspectoNomePorId[id]?.nome?.let { it to valor } }.toMap()
-    val clave = claveAlumno(alumnoNome, alumnoApelidos)
-    val idAlumno = idAlumnoOffline(alumnoNome, alumnoApelidos)
+    val clave = entrada.snapshot.claveEdicion(idEstable, alumnoNome, alumnoApelidos)
+    val idAlumno = idEstable ?: idAlumnoOffline(alumnoNome, alumnoApelidos)
 
     val trimestreActual = entrada.snapshot.trimestres[trimestreNome] ?: SnapshotTrimestre()
     val existente = trimestreActual.actitude.firstOrNull { it.alumno == clave && it.semana == semanaCodigo }

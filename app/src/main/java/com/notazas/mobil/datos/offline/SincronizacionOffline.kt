@@ -58,12 +58,15 @@ private suspend fun sincronizarTodoInterno(contexto: Context): ResultadoSincroni
     partes.add("BoxAbalar: ${boxAbalar.mensaxe}")
     if (!boxAbalar.todoOk) todoOk = false
 
+    val contaInicial = SesionLocal.cargar()?.contaFotos
     val servidor = try {
         ApiClient.servizo.sincronizarServidor()
     } catch (e: Exception) {
         Log.i(TAG, "Sen servidor Notazas accesible (ou sen sesión): só BoxAbalar", e)
         null
     }
+    EstadoEnvios.rexistrar(contexto, contaInicial, "Servidor",
+        if (servidor?.ok == true) null else "Servidor sen confirmar. Comproba a conexión co colexio.")
     if (servidor != null) {
         partes.add("Servidor: ${servidor.mensaxe}")
         if (!servidor.ok) todoOk = false
@@ -107,11 +110,11 @@ suspend fun prepararParaForaDoColexio(contexto: Context): ResultadoPreparacion {
 
         // Non se pisan as asignacións con cambios locais aínda sen subir a
         // BoxAbalar: se non, perderíase ese traballo feito sen conexión.
-        val pendentes = CacheOffline.listarPendentesIds(contexto)
-        asignacions.filter { it.asignacion_id !in pendentes }.forEach { CacheOffline.gardarAsignacion(contexto, it) }
-        CacheOffline.gardarCentro(contexto, centro)
-        CacheOffline.gardarAspectos(contexto, aspectos)
-        if (sesion != null && sesion == SesionLocal.cargar() && sesion.servidor == ApiClient.servidorActual()) {
+        check(sesion != null && sesion == SesionLocal.cargar() && sesion.servidor.trimEnd('/') == ApiClient.servidorActual()?.trimEnd('/'))
+        asignacions.forEach { CacheOffline.importar(contexto, it, sesion.contaFotos) }
+        CacheOffline.gardarCentro(contexto, centro, sesion.contaFotos)
+        CacheOffline.gardarAspectos(contexto, aspectos, sesion.contaFotos)
+        if (sesion == SesionLocal.cargar()) {
             withContext(Dispatchers.IO) {
                 try {
                     AlmacenFotos(contexto.applicationContext, sesion.contaFotos)
@@ -145,6 +148,7 @@ suspend fun prepararParaForaDoColexio(contexto: Context): ResultadoPreparacion {
  */
 suspend fun actualizarCacheOfflineDirectoDeBoxAbalar(contexto: Context): Boolean {
     val credenciais = CredenciaisRemotas.cargar() ?: return false
+    val conta = credenciais.contaFotos ?: return false
     val persoal = credenciais.nextcloudPersoal
     var algunhaActualizada = false
 
@@ -152,7 +156,7 @@ suspend fun actualizarCacheOfflineDirectoDeBoxAbalar(contexto: Context): Boolean
         val pendentes = CacheOffline.listarPendentesIds(contexto)
         val cliente = WebDavClient(persoal.urlServidor, persoal.usuario, persoal.token)
         for (entrada in CacheOffline.listarAsignacionsCacheadas(contexto)) {
-            if (entrada.asignacion_id in pendentes) continue // non pisar cambios locais sen subir
+            if (entrada.contaLocal != conta || entrada.asignacion_id in pendentes) continue // non pisar cambios locais sen subir
             try {
                 val remoto = cliente.ler(entrada.ruta_webdav) ?: continue
                 val snapshotRemoto = json.decodeFromString(
@@ -160,7 +164,8 @@ suspend fun actualizarCacheOfflineDirectoDeBoxAbalar(contexto: Context): Boolean
                     FernetCifrado.descifrar(remoto, credenciais.notazasFieldKey)
                 )
                 if (snapshotRemoto.modificado_en > entrada.snapshot.modificado_en) {
-                    CacheOffline.gardarAsignacion(contexto, entrada.copy(snapshot = snapshotRemoto))
+                    check(entrada.snapshot.mesmaMateria(snapshotRemoto))
+                    CacheOffline.confirmar(contexto, entrada, snapshotRemoto)
                     algunhaActualizada = true
                 }
             } catch (e: Exception) {
@@ -180,7 +185,7 @@ suspend fun actualizarCacheOfflineDirectoDeBoxAbalar(contexto: Context): Boolean
                     FernetCifrado.descifrar(remoto, credenciais.notazasFieldKey)
                 )
                 if (snapshotRemoto.modificado_en > centroActual.snapshot.modificado_en) {
-                    CacheOffline.gardarCentro(contexto, centroActual.copy(snapshot = snapshotRemoto))
+                    CacheOffline.gardarCentro(contexto, centroActual.copy(snapshot = snapshotRemoto), conta)
                     algunhaActualizada = true
                 }
             }

@@ -55,7 +55,8 @@ data class FilaAlumnoGradebook(
     // Valor efectivo (nos exames, ten en conta a recuperación elixida).
     val notas: Map<String, Double?> = emptyMap(),
     // Chave = id da columna de exame (como texto).
-    val recuperacions: Map<String, RecuperacionInfo> = emptyMap()
+    val recuperacions: Map<String, RecuperacionInfo> = emptyMap(),
+    val qr_uid: String? = null
 )
 
 @Serializable
@@ -71,3 +72,11 @@ data class GradebookTrimestreOut(
     val ponderacion: PonderacionOut? = null,
     val filas: List<FilaAlumnoGradebook>
 )
+
+internal fun List<FilaAlumnoGradebook>.distinguirHomonimos(): List<FilaAlumnoGradebook> {
+    val repetidos = groupingBy { it.nome_completo }.eachCount()
+    return map { fila ->
+        if (repetidos[fila.nome_completo] == 1) fila
+        else fila.copy(nome_completo = "${fila.nome_completo} · ${fila.qr_uid?.takeLast(4) ?: fila.alumno_id}")
+    }
+}

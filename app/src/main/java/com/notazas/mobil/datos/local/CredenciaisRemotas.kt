@@ -1,6 +1,7 @@
 package com.notazas.mobil.datos.local
 
 import android.content.Context
+import com.notazas.mobil.datos.fotos.contaFotos
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -57,13 +58,13 @@ object CredenciaisRemotas {
         const val PERSOAL_TOKEN = "persoal_token"
     }
 
-    private fun prefs(): SharedPreferences {
+    private fun prefs(conta: String?): SharedPreferences {
         val masterKey = MasterKey.Builder(appContext)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
         return EncryptedSharedPreferences.create(
             appContext,
-            FICHEIRO_PREFS,
+            if (conta == null) FICHEIRO_PREFS else "${FICHEIRO_PREFS}_$conta",
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
@@ -71,7 +72,9 @@ object CredenciaisRemotas {
     }
 
     suspend fun gardar(credenciais: CredenciaisRemotasGardadas) = withContext(Dispatchers.IO) {
-        val edicion = prefs().edit()
+        val conta = checkNotNull(SesionLocal.cargar()).contaFotos
+        check(credenciais.contaFotos == conta)
+        val edicion = prefs(conta).edit()
             .putString(Claves.URL_SERVIDOR_CENTRO, credenciais.urlServidorCentro)
             .putString(Claves.USUARIO_CENTRO, credenciais.usuarioCentro)
             .putString(Claves.TOKEN_CENTRO, credenciais.tokenCentro)
@@ -93,12 +96,18 @@ object CredenciaisRemotas {
     }
 
     suspend fun limpar() = withContext(Dispatchers.IO) {
-        prefs().edit().clear().commit()
+        val conta = SesionLocal.cargar()?.contaFotos ?: return@withContext
+        prefs(conta).edit().clear().commit()
+        val anterior = prefs(null)
+        if (anterior.getString(Claves.CONTA_FOTOS, null) == conta) anterior.edit().clear().commit()
         Log.d(TAG, "limpar(): credenciais remotas borradas")
     }
 
     suspend fun cargar(): CredenciaisRemotasGardadas? = withContext(Dispatchers.IO) {
-        val p = prefs()
+        val conta = SesionLocal.cargar()?.contaFotos ?: return@withContext null
+        val propias = prefs(conta)
+        val p = if (propias.contains(Claves.CONTA_FOTOS)) propias else prefs(null)
+        if (p.getString(Claves.CONTA_FOTOS, null) != conta) return@withContext null
         val urlCentro = p.getString(Claves.URL_SERVIDOR_CENTRO, null) ?: return@withContext null
         val usuarioCentro = p.getString(Claves.USUARIO_CENTRO, null) ?: return@withContext null
         val tokenCentro = p.getString(Claves.TOKEN_CENTRO, null) ?: return@withContext null

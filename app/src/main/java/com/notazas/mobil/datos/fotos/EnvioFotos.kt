@@ -1,6 +1,7 @@
 package com.notazas.mobil.datos.fotos
 
 import android.content.Context
+import com.notazas.mobil.datos.offline.EstadoEnvios
 import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -51,6 +52,18 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
     companion object {
         private val exclusividade = Mutex()
 
+        internal fun gardarCaptura(almacen: AlmacenFotos, datos: DatosFoto, jpeg: ByteArray, repetir: File?): File {
+            if (repetir != null && exclusividade.tryLock()) {
+                try {
+                    if (repetir in almacen.pendentes() && !almacen.precisaRevision(repetir) &&
+                        almacen.lerDatos(repetir) == datos) return almacen.gardar(datos, jpeg, repetir)
+                } finally {
+                    exclusividade.unlock()
+                }
+            }
+            return almacen.gardar(datos, jpeg)
+        }
+
         // Non retirar unha foto durante un POST nin se se perdeu a confirmación.
         internal suspend fun retirarPendente(contexto: Context, conta: String, ficheiro: File) =
             withContext(Dispatchers.IO) {
@@ -82,13 +95,18 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         exclusividade.withLock {
+            SesionLocal.iniciar(applicationContext)
+            val conta = SesionLocal.cargar()?.contaFotos
+            suspend fun aviso(texto: String) = EstadoEnvios.rexistrar(applicationContext, conta, "Fotos", texto)
             try {
                 enviar()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: HttpException) {
+                aviso(if (e.code() == 401) "Volve iniciar sesión para enviar fotos." else "O servidor non confirmou o envío das fotos.")
                 if (e.code() == 401) Result.success() else reintentar()
             } catch (_: Exception) {
+                aviso("Fotos gardadas no móbil. Reintentarase o envío.")
                 reintentar()
             }
         }
@@ -133,6 +151,7 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
                 val alumno = checkNotNull(datos.resolverAlumno(caderno.filas))
                 if (SesionLocal.cargar() != sesion) return Result.success()
                 enviarUnha(api, almacen, ficheiro, datos, jpeg, columna, alumno)
+                if (!ficheiro.exists()) EstadoEnvios.rexistrar(applicationContext, sesion.contaFotos, "Fotos")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: HttpException) {
@@ -145,6 +164,8 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
                 revisar = true
             }
         }
+        if (revisar || almacen.pendentes().any { almacen.precisaRevision(it) })
+            EstadoEnvios.rexistrar(applicationContext, sesion.contaFotos, "Fotos", "Revisa os traballos pendentes de envío.")
         return if (revisar) reintentar() else Result.success()
     }
 
@@ -159,7 +180,16 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
         // Se a resposta se perdeu e apareceu unha foto, pedir comprobación
         // antes de duplicala ou de borrar a única copia do teléfono.
         if (datos.ficheirosPrevios != null && (ids - datos.ficheirosPrevios).isNotEmpty()) {
-            almacen.marcarParaRevisar(ficheiro)
+            val recibo = try {
+                api.reciboFoto(columna, ficheiro.nameWithoutExtension)
+            } catch (e: HttpException) {
+                if (e.code() != 404) throw e
+                null
+            }
+            if (recibo?.alumno_id == alumno && recibo.ficheiro_id in ids) {
+                almacen.anotar(datos)
+                check(ficheiro.delete())
+            } else almacen.marcarParaRevisar(ficheiro)
             return
         }
         if (datos.ficheirosPrevios == null) {
@@ -169,8 +199,10 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
             "imaxe", "${ficheiro.nameWithoutExtension}.jpg", jpeg.toRequestBody("image/jpeg".toMediaType())
         )
         val texto = "text/plain".toMediaType()
-        val resposta = api.importarFoto(parte, datos.qr.toRequestBody(texto), columna.toString().toRequestBody(texto))
+        val resposta = api.importarFoto(parte, datos.qr.toRequestBody(texto), columna.toString().toRequestBody(texto),
+            ficheiro.nameWithoutExtension.toRequestBody(texto))
         check(resposta.alumno_id == alumno && resposta.ficheiro_id != null)
+        almacen.anotar(datos)
         check(ficheiro.delete())
     }
 }

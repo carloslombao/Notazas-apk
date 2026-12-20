@@ -1,5 +1,6 @@
 package com.notazas.mobil.ui.screens.destrezas
 
+import com.notazas.mobil.datos.modelos.distinguirHomonimos
 import android.app.Application
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -176,7 +177,7 @@ class DestrezasViewModel(application: Application) : AndroidViewModel(applicatio
             cargando = false,
             columnas = probas,
             columnaSeleccionadaId = elixida,
-            alumnos = construirAlumnosOffline(entrada).ordenadosPorNome { it.nome_completo }
+            alumnos = construirAlumnosOffline(entrada).distinguirHomonimos().ordenadosPorNome { it.nome_completo }
         )
         cargarNotasOffline()
     }
@@ -273,7 +274,7 @@ class DestrezasViewModel(application: Application) : AndroidViewModel(applicatio
                     cargandoColumnas = false,
                     columnas = probas,
                     columnaSeleccionadaId = elixida,
-                    alumnos = resposta.filas.ordenadosPorNome { it.nome_completo }
+                    alumnos = resposta.filas.distinguirHomonimos().ordenadosPorNome { it.nome_completo }
                 )
                 cargarNotas()
             } catch (e: CancellationException) {
@@ -405,8 +406,16 @@ class DestrezasViewModel(application: Application) : AndroidViewModel(applicatio
         val trimestreNome = estado.trimestreSeleccionado?.nome ?: return
         estado = estado.copy(gardandoNova = true, erroNova = null)
         viewModelScope.launch {
-            val entradaNova = crearProbaDestrezasOffline(entrada, trimestreNome, nome.trim(), data, palabras, pctListening, pctReading, pctSpeaking)
-            gardarLocalPendente(getApplication(), entradaNova)
+            val entradaNova = try {
+                gardarLocalPendente(getApplication(), entrada) {
+                    crearProbaDestrezasOffline(it, trimestreNome, nome.trim(), data, palabras, pctListening, pctReading, pctSpeaking)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                estado = estado.copy(gardandoNova = false, erroNova = "Non se gardou a proba. Revisa o espazo libre.")
+                return@launch
+            }
             entradaOfflineActual = entradaNova
             val novaColumnaId = entradaNova.columnasDestrezas(trimestreNome).lastOrNull { it.nome == nome.trim() }?.let { idColumnaOffline(it) }
             estado = estado.copy(mostrarNova = false, gardandoNova = false, erroNova = null)
@@ -452,7 +461,7 @@ class DestrezasViewModel(application: Application) : AndroidViewModel(applicatio
         val trimestreNome = estado.trimestreSeleccionado?.nome ?: return
         val alumno = estado.alumnos[indice]
         val (apelidos, nome) = separarNomeCompleto(alumno.nome_completo)
-        val (idsListening, idsReading, idsSpeaking) = lerAcertosOffline(entrada, trimestreNome, columna.id, nome, apelidos)
+        val (idsListening, idsReading, idsSpeaking) = lerAcertosOffline(entrada, trimestreNome, columna.id, nome, apelidos, alumno.alumno_id)
         val verdes = buildSet {
             idsListening.forEach { add(Destreza.LISTENING to it) }
             idsReading.forEach { add(Destreza.READING to it) }
@@ -564,14 +573,20 @@ class DestrezasViewModel(application: Application) : AndroidViewModel(applicatio
 
         estado = estado.copy(gardando = true, erroGardar = null)
         viewModelScope.launch {
-            val (entradaNova, valor) = gardarDestrezaOffline(
-                entrada = entrada, trimestreNome = trimestreNome, columnaId = columna.id,
-                alumnoNome = nome, alumnoApelidos = apelidos,
-                idsListening = folla.verdes.filter { it.first == Destreza.LISTENING }.map { it.second }.toSet(),
-                idsReading = folla.verdes.filter { it.first == Destreza.READING }.map { it.second }.toSet(),
-                idsSpeaking = folla.verdes.filter { it.first == Destreza.SPEAKING }.map { it.second }.toSet()
-            )
-            gardarLocalPendente(getApplication(), entradaNova)
+            val entradaNova = try {
+                gardarLocalPendente(getApplication(), entrada) { actual ->
+                    fun ids(d: Destreza) = folla.verdes.filter { it.first == d }.map { it.second }.toSet()
+                    check(actual.snapshot.trimestres[trimestreNome]?.columnas?.any { idColumnaOffline(it) == columna.id } == true)
+                    gardarDestrezaOffline(actual, trimestreNome, columna.id, nome, apelidos,
+                        ids(Destreza.LISTENING), ids(Destreza.READING), ids(Destreza.SPEAKING), folla.alumnoId).first
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                estado = estado.copy(gardando = false, erroGardar = "Non se gardou. Actualiza a materia e revisa o espazo libre.")
+                return@launch
+            }
+            val valor = lerNotasDestrezasOffline(entradaNova, trimestreNome, columna.id)[folla.alumnoId]
             entradaOfflineActual = entradaNova
             estado = estado.copy(
                 gardando = false,

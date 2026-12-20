@@ -475,19 +475,22 @@ internal fun FollaDestrezasSheet(
     onPechar: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val estadoSheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val orixinal = androidx.compose.runtime.remember(folla.alumnoId) { folla }
+    val (estadoSheet, tentarPeche) = com.notazas.mobil.ui.componentes.pecheAvaliacion(
+        folla != orixinal, gardando, onPechar
+    )
     val haiSeguinte = folla.posicion < folla.total
     val ambito = rememberCoroutineScope()
-    val pecharActual by rememberUpdatedState(onPechar)
+    val pecharActual by rememberUpdatedState(tentarPeche)
     val limiar = with(LocalDensity.current) { 56.dp.toPx() }
     var altura by remember { mutableFloatStateOf(0f) }
     var desprazamento by remember { mutableFloatStateOf(0f) }
     var movemento by remember { mutableStateOf<Job?>(null) }
 
     fun soltar(cancelado: Boolean) {
-        val pechar = !cancelado && desprazamento >= limiar
+        val pechar = !cancelado && desprazamento >= limiar && !gardando
         movemento = ambito.launch {
-            animate(desprazamento, if (pechar) altura else 0f, animationSpec = tween(180)) { y, _ ->
+            animate(desprazamento, if (pechar && folla == orixinal) altura else 0f, animationSpec = tween(180)) { y, _ ->
                 desprazamento = y
             }
             if (pechar) pecharActual()
@@ -496,7 +499,7 @@ internal fun FollaDestrezasSheet(
     val palabras = columna.palabras.sortedBy { it.orde }
 
     ModalBottomSheet(
-        onDismissRequest = onPechar,
+        onDismissRequest = tentarPeche,
         sheetState = estadoSheet,
         containerColor = scheme.surface,
         modifier = Modifier

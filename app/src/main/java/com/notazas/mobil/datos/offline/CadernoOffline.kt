@@ -111,7 +111,7 @@ fun construirCadernoOffline(
     val xadePor = trimestre.xade.associate { it.alumno to it.valor }
 
     val filas = entrada.snapshot.alumnado.map { a ->
-        val clave = claveAlumno(a.nome, a.apelidos)
+        val clave = entrada.snapshot.clave(a)
         val notas = mutableMapOf<String, Double?>()
         val recuperacions = mutableMapOf<String, RecuperacionInfo>()
 
@@ -169,7 +169,7 @@ fun construirCadernoOffline(
         }
 
         FilaAlumnoGradebook(
-            alumno_id = idAlumnoOffline(a.nome, a.apelidos),
+            alumno_id = a.idLocal, qr_uid = a.qr_uid,
             nome_completo = "${a.apelidos}, ${a.nome}",
             nota_final = notaFinal,
             actitude_media = mediaActitude,
@@ -192,8 +192,8 @@ fun actitudeAlumnoOffline(
     entrada: CacheAsignacionEntrada, trimestreNome: String, alumno: SnapshotAlumnoBase,
     aspectos: List<AspectoActitudeOut>
 ): List<ActitudeSemanalOut> {
-    val clave = claveAlumno(alumno.nome, alumno.apelidos)
-    val idAlumno = idAlumnoOffline(alumno.nome, alumno.apelidos)
+    val clave = entrada.snapshot.clave(alumno)
+    val idAlumno = alumno.idLocal
     val aspectoPorNome = aspectos.associateBy { it.nome }
     return entrada.snapshot.trimestres[trimestreNome]?.actitude.orEmpty()
         .filter { it.alumno == clave }
@@ -216,8 +216,8 @@ fun actitudeAlumnoOfflineGrupo(
     entradas: List<CacheAsignacionEntrada>, trimestreNome: String, alumno: SnapshotAlumnoBase,
     aspectos: List<AspectoActitudeOut>
 ): List<ActitudeSemanalOut> {
-    val clave = claveAlumno(alumno.nome, alumno.apelidos)
-    val idAlumno = idAlumnoOffline(alumno.nome, alumno.apelidos)
+    val clave = entradas.firstOrNull { e -> e.snapshot.alumnado.any { it.idLocal == alumno.idLocal } }?.snapshot?.clave(alumno) ?: return emptyList()
+    val idAlumno = alumno.idLocal
     val aspectoPorNome = aspectos.associateBy { it.nome }
     val unidas = entradas.fold(emptyList<SnapshotActitudeSemana>()) { acc, entrada ->
         fusionarActitude(acc, entrada.snapshot.trimestres[trimestreNome]?.actitude.orEmpty().filter { it.alumno == clave })
@@ -234,7 +234,7 @@ fun actitudeAlumnoOfflineGrupo(
 }
 
 fun alumnoOfflinePorId(entrada: CacheAsignacionEntrada, id: Int): SnapshotAlumnoBase? =
-    entrada.snapshot.alumnado.firstOrNull { idAlumnoOffline(it.nome, it.apelidos) == id }
+    entrada.snapshot.alumnado.singleOrNull { it.idLocal == id }
 
 private fun CacheAsignacionEntrada.conTrimestre(trimestreNome: String, novo: SnapshotTrimestre) = copy(
     snapshot = snapshot.copy(
@@ -248,10 +248,10 @@ private fun CacheAsignacionEntrada.conTrimestre(trimestreNome: String, novo: Sna
  * polo nome) e queda gravada con `columna_uid`. */
 fun gardarNotaOffline(
     entrada: CacheAsignacionEntrada, trimestreNome: String, columna: SnapshotColumna,
-    alumnoNome: String, alumnoApelidos: String, valor: Double?
+    alumnoNome: String, alumnoApelidos: String, valor: Double?, idEstable: Int? = null
 ): CacheAsignacionEntrada {
     val trimestre = entrada.snapshot.trimestres[trimestreNome] ?: SnapshotTrimestre()
-    val clave = claveAlumno(alumnoNome, alumnoApelidos)
+    val clave = entrada.snapshot.claveEdicion(idEstable, alumnoNome, alumnoApelidos)
     val existente = trimestre.notaDe(clave, columna)
     val resto = trimestre.notasSenEsta(clave, columna)
     val ahora = horaIsoUtcEstiloPython()
@@ -276,10 +276,10 @@ fun gardarNotaOffline(
  * escollida (null para "orixinal"); gárdase o seu nome E o seu uid. */
 fun gardarCriterioRecuperacionOffline(
     entrada: CacheAsignacionEntrada, trimestreNome: String, exame: SnapshotColumna,
-    alumnoNome: String, alumnoApelidos: String, criterio: String, elixida: SnapshotColumna?
+    alumnoNome: String, alumnoApelidos: String, criterio: String, elixida: SnapshotColumna?, idEstable: Int? = null
 ): CacheAsignacionEntrada {
     val trimestre = entrada.snapshot.trimestres[trimestreNome] ?: SnapshotTrimestre()
-    val clave = claveAlumno(alumnoNome, alumnoApelidos)
+    val clave = entrada.snapshot.claveEdicion(idEstable, alumnoNome, alumnoApelidos)
     val existente = trimestre.notaDe(clave, exame)
         ?: SnapshotNota(alumno = clave, columna = exame.nome, columna_uid = exame.uid, valor = null)
     val elixidaFinal = if (criterio == "orixinal") null else elixida

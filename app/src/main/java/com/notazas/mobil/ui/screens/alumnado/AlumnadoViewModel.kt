@@ -1,5 +1,6 @@
 package com.notazas.mobil.ui.screens.alumnado
 
+import com.notazas.mobil.datos.modelos.distinguirHomonimos
 import android.app.Application
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -14,7 +15,7 @@ import com.notazas.mobil.datos.offline.CacheAsignacionEntrada
 import com.notazas.mobil.datos.offline.CacheOffline
 import com.notazas.mobil.datos.offline.comoAsignacion
 import com.notazas.mobil.datos.offline.etiquetaDatosOffline
-import com.notazas.mobil.datos.offline.idAlumnoOffline
+import com.notazas.mobil.datos.offline.idLocal
 import com.notazas.mobil.datos.rede.ApiClient
 import com.notazas.mobil.datos.util.ordenadosPorNome
 import kotlinx.coroutines.CancellationException
@@ -101,10 +102,10 @@ class AlumnadoViewModel(application: Application) : AndroidViewModel(application
         }
         val alumnos = entrada.snapshot.alumnado.map {
             FilaAlumnoGradebook(
-                alumno_id = idAlumnoOffline(it.nome, it.apelidos),
+                alumno_id = it.idLocal, qr_uid = it.qr_uid,
                 nome_completo = "${it.apelidos}, ${it.nome}"
             )
-        }.ordenadosPorNome { it.nome_completo }
+        }.distinguirHomonimos().ordenadosPorNome { it.nome_completo }
         estado = estado.copy(
             cargando = false, erro = null, alumnos = alumnos,
             datosDe = etiquetaDatosOffline(entrada.snapshot.modificado_en)
@@ -126,7 +127,7 @@ class AlumnadoViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 val resposta = ApiClient.servizo.verGradebookTrimestre(asignacion.id, trimestre.id)
-                val ordenados = resposta.filas.ordenadosPorNome { it.nome_completo }
+                val ordenados = resposta.filas.distinguirHomonimos().ordenadosPorNome { it.nome_completo }
                 estado = estado.copy(cargando = false, alumnos = ordenados)
             } catch (e: CancellationException) {
                 throw e

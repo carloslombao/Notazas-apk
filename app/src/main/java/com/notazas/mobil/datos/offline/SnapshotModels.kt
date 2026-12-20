@@ -91,7 +91,8 @@ data class SnapshotAlumnoBase(
     val nome: String,
     val apelidos: String,
     // AAAA-MM-DD. Vai no snapshot (cifrado enteiro) para os avisos de aniversario sen servidor.
-    val data_nacemento: String? = null
+    val data_nacemento: String? = null,
+    val qr_uid: String? = null
 )
 
 /** Lápida dunha columna eliminada (v2). Casa cunha columna SÓ polo `uid` se ambas o teñen;
@@ -129,7 +130,9 @@ fun claveAlumno(nome: String, apelidos: String) = "$apelidos||$nome"
 data class CacheAsignacionEntrada(
     val asignacion_id: Int,
     val ruta_webdav: String,
-    val snapshot: SnapshotAsignacion
+    val snapshot: SnapshotAsignacion,
+    val contaLocal: String? = null,
+    val pendenteLocal: Boolean = false
 )
 
 // ---------- centro.json (versión filtrada para o móbil) ----------

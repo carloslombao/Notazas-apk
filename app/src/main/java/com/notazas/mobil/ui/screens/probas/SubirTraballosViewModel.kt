@@ -1,31 +1,44 @@
 package com.notazas.mobil.ui.screens.probas
 
+import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.camera.core.ImageProxy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.notazas.mobil.datos.fotos.*
+import com.notazas.mobil.datos.local.SesionLocal
 import com.notazas.mobil.datos.modelos.Asignacion
 import com.notazas.mobil.datos.modelos.AsignacionManualIn
 import com.notazas.mobil.datos.modelos.ColumnaCreate
 import com.notazas.mobil.datos.modelos.ColumnaOut
 import com.notazas.mobil.datos.modelos.FilaAlumnoGradebook
 import com.notazas.mobil.datos.modelos.Trimestre
+import com.notazas.mobil.datos.offline.TRIMESTRES_OFFLINE
+import com.notazas.mobil.datos.offline.comoColumnaOut
 import com.notazas.mobil.datos.rede.ApiClient
 import com.notazas.mobil.datos.util.ordenadosPorNome
 import com.notazas.mobil.datos.util.reducirImaxe
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
-import java.io.File
-import java.util.UUID
+
+internal data class RevisionFoto(val ficheiro: File, val datos: DatosFoto, val jpeg: ByteArray)
 
 enum class PasoTraballos { TRABALLO, FOTOS, SUBINDO, RESULTADO }
 
@@ -42,6 +55,7 @@ data class ResultadoFoto(
 
 data class SubirTraballosUiState(
     val cargando: Boolean = true,
+    val senServidor: Boolean = false,
     val erro: String? = null,
     val asignacions: List<Asignacion> = emptyList(),
     val asignacionSeleccionada: Asignacion? = null,
@@ -68,7 +82,27 @@ data class SubirTraballosUiState(
         get() = columnas.firstOrNull { it.id == columnaSeleccionadaId }
 }
 
-class SubirTraballosViewModel : ViewModel() {
+class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
+    private var catalogo: List<MateriaFotos> = emptyList()
+    private var conta = ""
+    private var carga: Job? = null
+    internal var camara by mutableStateOf<DestinoFoto?>(null)
+        private set
+    var gardandoFoto by mutableStateOf(false)
+        private set
+    var avisoFoto by mutableStateOf<String?>(null)
+        private set
+    var pendentes by mutableStateOf(0)
+        private set
+    internal var revision by mutableStateOf<RevisionFoto?>(null)
+        private set
+    var paraRevisar by mutableStateOf(0)
+        private set
+    var resolvendo by mutableStateOf(false)
+        private set
+    var preparando by mutableStateOf(false)
+        private set
+
 
     var estado by mutableStateOf(SubirTraballosUiState())
         private set
@@ -82,6 +116,7 @@ class SubirTraballosViewModel : ViewModel() {
     private fun cargarInicial() {
         viewModelScope.launch {
             try {
+                conta = SesionLocal.cargar()?.contaFotos.orEmpty()
                 // Como na web, só se pode subir fotos ás materias propias.
                 val propias = ApiClient.servizo.listarAsignacions().filter { it.esMina }
                 val trimestres = ApiClient.servizo.listarTrimestres()
@@ -99,9 +134,45 @@ class SubirTraballosViewModel : ViewModel() {
                 throw e
             } catch (e: Exception) {
                 Log.e("SubirTraballos", "Erro na carga inicial", e)
-                estado = estado.copy(cargando = false, erro = "Non se puido cargar a información. Comproba a conexión.")
+                cargarOffline()
             }
         }
+    }
+
+    private suspend fun cargarOffline() {
+        catalogo = withContext(Dispatchers.IO) {
+            if (conta.isEmpty()) emptyList() else try {
+                AlmacenFotos(getApplication(), conta).lerCatalogo()
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+        val materias = catalogo.map { it.asignacion }
+        if (materias.isEmpty()) {
+            estado = estado.copy(cargando = false, cargandoColumnas = false, columnas = emptyList(),
+                columnaSeleccionadaId = null, erro = "Conéctate ao servidor para descargar os traballos e os QR.")
+            return
+        }
+        val seleccion = materias.find { it.id == estado.asignacionSeleccionada?.id } ?: materias.first()
+        val trimestre = TRIMESTRES_OFFLINE.find { it.nome == estado.trimestreSeleccionado?.nome }
+            ?: TRIMESTRES_OFFLINE.first()
+        estado = estado.copy(cargando = false, senServidor = true, asignacions = materias,
+            asignacionSeleccionada = seleccion, trimestres = TRIMESTRES_OFFLINE, trimestreSeleccionado = trimestre)
+        columnasOffline(seleccion, trimestre)
+    }
+
+    private fun columnasOffline(materia: Asignacion, trimestre: Trimestre) {
+        val traballos = catalogo.single { it.asignacion.id == materia.id }.traballos[trimestre.nome].orEmpty()
+        val columnas = traballos.mapIndexed { i, t -> t.comoColumnaOut(materia.id).copy(id = -1 - i) }
+        estado = estado.copy(cargandoColumnas = false, columnas = columnas, alumnos = emptyList(),
+            columnaSeleccionadaId = columnas.singleOrNull()?.id, erro = null)
+    }
+
+    fun actualizar() {
+        if (estado.cargando || preparando || estado.gardandoNovo) return
+        carga?.cancel()
+        estado = estado.copy(cargando = true, erro = null, senServidor = false, columnaSeleccionadaId = null)
+        cargarInicial()
     }
 
     fun seleccionarAsignacion(asignacion: Asignacion) {
@@ -127,8 +198,13 @@ class SubirTraballosViewModel : ViewModel() {
             estado = estado.copy(columnas = emptyList(), alumnos = emptyList(), columnaSeleccionadaId = null)
             return
         }
-        estado = estado.copy(cargandoColumnas = true, erro = null)
-        viewModelScope.launch {
+        carga?.cancel()
+        if (estado.senServidor) {
+            columnasOffline(asignacion, trimestre)
+            return
+        }
+        estado = estado.copy(cargandoColumnas = true, erro = null, columnas = emptyList(), columnaSeleccionadaId = null)
+        carga = viewModelScope.launch {
             try {
                 val resposta = ApiClient.servizo.verGradebookTrimestre(asignacion.id, trimestre.id)
                 // Se mentres tanto cambiou a selección, esta resposta xa non vale.
@@ -137,10 +213,8 @@ class SubirTraballosViewModel : ViewModel() {
                 ) return@launch
 
                 val traballos = resposta.columnas.filter { it.tipo == "traballo" }
-                // Non se elixe un traballo á toa: só se mantén a selección
-                // anterior, a que acaba de crearse, ou o único que hai.
-                val elixida = columnaASeleccionar
-                    ?: estado.columnaSeleccionadaId?.takeIf { id -> traballos.any { it.id == id } }
+                // Só se selecciona automaticamente o novo traballo ou o único que hai.
+                val elixida = columnaASeleccionar?.takeIf { id -> traballos.any { it.id == id } }
                     ?: traballos.singleOrNull()?.id
                 estado = estado.copy(
                     cargandoColumnas = false,
@@ -152,7 +226,7 @@ class SubirTraballosViewModel : ViewModel() {
                 throw e
             } catch (e: Exception) {
                 Log.e("SubirTraballos", "Erro cargando traballos", e)
-                estado = estado.copy(cargandoColumnas = false, erro = "Non se puideron cargar os traballos deste trimestre.")
+                cargarOffline()
             }
         }
     }
@@ -175,7 +249,7 @@ class SubirTraballosViewModel : ViewModel() {
             estado = estado.copy(erroNovo = "Escribe un nome para o traballo.")
             return
         }
-        if (estado.gardandoNovo) return
+        if (estado.senServidor || estado.gardandoNovo) return
         estado = estado.copy(gardandoNovo = true, erroNovo = null)
         viewModelScope.launch {
             try {
@@ -199,10 +273,147 @@ class SubirTraballosViewModel : ViewModel() {
         }
     }
 
+    // A selección queda fixada durante todo o varrido.
+    fun abrirCamara() {
+        val materia = estado.asignacionSeleccionada ?: return
+        val trimestre = estado.trimestreSeleccionado ?: return
+        val traballo = estado.columnaSeleccionada ?: return
+        if (preparando) return
+        preparando = true
+        avisoFoto = null
+        viewModelScope.launch {
+            try {
+                val sesion = checkNotNull(SesionLocal.cargar())
+                check(sesion.contaFotos == conta && sesion.servidor == ApiClient.servidorActual())
+                val almacen = AlmacenFotos(getApplication(), conta)
+                if (!estado.senServidor) {
+                    catalogo = try {
+                        actualizarCatalogo(ApiClient.paraFotos(sesion), almacen, materia.id, trimestre.nome, estado.columnas)
+                    } catch (_: java.io.IOException) {
+                        withContext(Dispatchers.IO) { almacen.lerCatalogo() }
+                    }
+                }
+                val datos = catalogo.single { it.asignacion.id == materia.id }
+                check(datos.alumnos.isNotEmpty())
+                val traballos = datos.traballos[trimestre.nome].orEmpty()
+                val uid = if (estado.senServidor) {
+                    traballos[-1 - traballo.id].uid
+                } else {
+                    traballos.singleOrNull { it.nome == traballo.nome }?.uid
+                }
+                check(estado.columnaSeleccionada == traballo && estado.asignacionSeleccionada == materia &&
+                    estado.trimestreSeleccionado == trimestre && sesion == SesionLocal.cargar())
+                val idReal = if (estado.senServidor) {
+                    datos.idsPorTrimestre[trimestre.nome]?.getOrNull(-1 - traballo.id)
+                } else traballo.id
+                camara = DestinoFoto(conta, datos, trimestre.nome, traballo.nome, idReal, uid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                estado = estado.copy(erro = "Non se puideron obter os QR deste grupo. Actualiza co servidor conectado.")
+            } finally {
+                preparando = false
+            }
+        }
+    }
+
+    fun pecharCamara() {
+        if (!gardandoFoto) camara = null
+    }
+
+    fun erroCamara() {
+        avisoFoto = "Fallou a captura. Téntao de novo."
+    }
+
+    fun gardarFoto(imaxe: ImageProxy, uid: String) {
+        val destino = camara
+        if (destino == null || gardandoFoto) {
+            imaxe.close()
+            return
+        }
+        gardandoFoto = true
+        avisoFoto = null
+        viewModelScope.launch {
+            try {
+                avisoFoto = withContext(NonCancellable + Dispatchers.IO) {
+                    val jpeg = prepararFoto(imaxe, destino, uid)
+                        ?: return@withContext "QR distinto ou ilexible. Repite a foto."
+                    val app = getApplication<Application>()
+                    AlmacenFotos(app, destino.conta).gardar(destino.metadatos(uid), jpeg)
+                    runCatching { EnvioFotos.programar(app) }
+                    "Gardada · ${destino.alumnos.getValue(uid)}"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                avisoFoto = "Non se gardou. Comproba o espazo e repite a foto."
+            } finally {
+                gardandoFoto = false
+            }
+        }
+    }
+
+    fun revisarFoto() {
+        if (resolvendo) return
+        val almacen = AlmacenFotos(getApplication(), conta)
+        viewModelScope.launch {
+            try {
+                revision = withContext(Dispatchers.IO) {
+                    val foto = almacen.pendentes().firstOrNull(almacen::precisaRevision) ?: return@withContext null
+                    val (datos, jpeg) = almacen.ler(foto)
+                    RevisionFoto(foto, datos, jpeg)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                estado = estado.copy(erro = "Non se puido ler a foto pendente.")
+            }
+        }
+    }
+
+    fun resolverRevision(xaRecibida: Boolean?) {
+        val foto = revision ?: return
+        if (resolvendo) return
+        revision = null
+        if (xaRecibida == null) return
+        resolvendo = true
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                withContext(Dispatchers.IO) {
+                    check(SesionLocal.cargar()?.contaFotos == conta)
+                    AlmacenFotos(app, conta).resolver(foto.ficheiro, xaRecibida)
+                    if (!xaRecibida) EnvioFotos.programar(app)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                estado = estado.copy(erro = "Non se puido completar a revisión.")
+            } finally {
+                resolvendo = false
+            }
+        }
+    }
+
+    suspend fun observarPendentes() {
+        while (true) {
+            if (conta.isNotEmpty()) {
+                val almacen = AlmacenFotos(getApplication(), conta)
+                val (total, revisar) = withContext(Dispatchers.IO) {
+                    val ficheiros = almacen.pendentes()
+                    ficheiros.size to ficheiros.count(almacen::precisaRevision)
+                }
+                pendentes = total
+                paraRevisar = revisar
+            }
+            delay(1000)
+        }
+    }
+
     // ---------- Paso 2: fotos ----------
 
     fun irAFotos() {
-        if (estado.columnaSeleccionadaId == null) return
+        if (estado.senServidor || estado.columnaSeleccionadaId == null) return
         estado = estado.copy(paso = PasoTraballos.FOTOS, erroSubida = null)
     }
 
@@ -224,6 +435,7 @@ class SubirTraballosViewModel : ViewModel() {
      * unha tanda falla, as xa subidas non se repiten (quítanse da lista). */
     fun subir(contexto: Context) {
         val columnaId = estado.columnaSeleccionadaId ?: return
+        if (estado.senServidor) return
         val lote = estado.fotos
         if (lote.isEmpty() || estado.paso == PasoTraballos.SUBINDO) return
         val app = contexto.applicationContext

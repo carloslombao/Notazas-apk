@@ -1,16 +1,19 @@
 package com.notazas.mobil.ui.navigation
 
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,14 +22,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.notazas.mobil.datos.fotos.EnvioFotos
 import com.notazas.mobil.datos.local.SesionGardada
 import com.notazas.mobil.datos.local.SesionLocal
 import com.notazas.mobil.datos.modelos.UsuarioSelector
@@ -124,6 +129,18 @@ private fun PantallaPrincipal(
     onPecharSesion: () -> Unit
 ) {
     val navController = rememberNavController()
+    val app = LocalContext.current.applicationContext
+    DisposableEffect(usuario.id) {
+        val rede = app.getSystemService(ConnectivityManager::class.java)
+        val cambios = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                EnvioFotos.programar(app)
+            }
+        }
+        EnvioFotos.programar(app)
+        rede?.registerDefaultNetworkCallback(cambios)
+        onDispose { rede?.unregisterNetworkCallback(cambios) }
+    }
 
     Scaffold(
         bottomBar = {

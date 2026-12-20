@@ -92,6 +92,8 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.mlkit.barcode.scanning)
+    implementation(libs.androidx.camera.mlkit)
+    implementation(libs.androidx.work.runtime.ktx)
 
     // Almacenamento cifrado dos tokens de BoxAbalar/aprovisionamento remoto
     implementation(libs.androidx.security.crypto)

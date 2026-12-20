@@ -2,6 +2,10 @@ package com.notazas.mobil.datos.offline
 
 import android.content.Context
 import android.util.Log
+import com.notazas.mobil.datos.fotos.AlmacenFotos
+import com.notazas.mobil.datos.fotos.catalogoFotos
+import com.notazas.mobil.datos.fotos.contaFotos
+import com.notazas.mobil.datos.local.SesionLocal
 import com.notazas.mobil.datos.local.CredenciaisRemotas
 import com.notazas.mobil.datos.rede.ApiClient
 import kotlinx.coroutines.Dispatchers
@@ -96,6 +100,7 @@ sealed class ResultadoPreparacion {
  */
 suspend fun prepararParaForaDoColexio(contexto: Context): ResultadoPreparacion {
     return try {
+        val sesion = SesionLocal.cargar()
         val asignacions = ApiClient.servizo.verCacheAsignacions()
         val centro = ApiClient.servizo.verCacheCentro()
         val aspectos = ApiClient.servizo.listarAspectosActitude()
@@ -106,6 +111,16 @@ suspend fun prepararParaForaDoColexio(contexto: Context): ResultadoPreparacion {
         asignacions.filter { it.asignacion_id !in pendentes }.forEach { CacheOffline.gardarAsignacion(contexto, it) }
         CacheOffline.gardarCentro(contexto, centro)
         CacheOffline.gardarAspectos(contexto, aspectos)
+        if (sesion != null && sesion == SesionLocal.cargar() && sesion.servidor == ApiClient.servidorActual()) {
+            withContext(Dispatchers.IO) {
+                try {
+                    AlmacenFotos(contexto.applicationContext, sesion.contaFotos)
+                        .gardarCatalogo(catalogoFotos(asignacions, centro.snapshot))
+                } catch (e: Exception) {
+                    Log.w(TAG, "Non se puido actualizar o catálogo da cámara", e)
+                }
+            }
+        }
 
         ResultadoPreparacion.Ok(asignacions.size)
     } catch (e: Exception) {

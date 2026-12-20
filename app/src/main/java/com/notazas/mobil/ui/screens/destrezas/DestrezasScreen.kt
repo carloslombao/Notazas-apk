@@ -4,6 +4,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,8 +36,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -69,14 +70,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -98,6 +103,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 @Composable
 fun DestrezasScreen(
@@ -470,18 +477,53 @@ internal fun FollaDestrezasSheet(
     val scheme = MaterialTheme.colorScheme
     val estadoSheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haiSeguinte = folla.posicion < folla.total
+    val ambito = rememberCoroutineScope()
+    val pecharActual by rememberUpdatedState(onPechar)
+    val limiar = with(LocalDensity.current) { 56.dp.toPx() }
+    var altura by remember { mutableFloatStateOf(0f) }
+    var desprazamento by remember { mutableFloatStateOf(0f) }
+    var movemento by remember { mutableStateOf<Job?>(null) }
+
+    fun soltar(cancelado: Boolean) {
+        val pechar = !cancelado && desprazamento >= limiar
+        movemento = ambito.launch {
+            animate(desprazamento, if (pechar) altura else 0f, animationSpec = tween(180)) { y, _ ->
+                desprazamento = y
+            }
+            if (pechar) pecharActual()
+        }
+    }
     val palabras = columna.palabras.sortedBy { it.orde }
 
     ModalBottomSheet(
         onDismissRequest = onPechar,
         sheetState = estadoSheet,
         containerColor = scheme.surface,
-        // Sen arrastre do panel enteiro: antes calquera deslizamento cara abaixo, por leve que fose
-        // (tamén desde a lista de palabras), pechaba o panel e se perdían as cela marcadas. Agora só se
-        // pecha tirando cara abaixo desde a zona do alto (ZonaArrastrePechar), co botón Atrás ou
-        // tocando fora.
+        modifier = Modifier
+            .onSizeChanged { altura = it.height.toFloat() }
+            .graphicsLayer { translationY = desprazamento },
         sheetGesturesEnabled = false,
-        dragHandle = { ZonaArrastrePechar(onPechar) }
+        dragHandle = {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .semantics { contentDescription = "Tira cara abaixo para pechar" }
+                    .pointerInput(limiar) {
+                        detectVerticalDragGestures(
+                            onDragStart = { movemento?.cancel() },
+                            onDragCancel = { soltar(cancelado = true) },
+                            onDragEnd = { soltar(cancelado = false) }
+                        ) { cambio, dy ->
+                            cambio.consume()
+                            desprazamento = (desprazamento + dy).coerceIn(0f, altura)
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                BottomSheetDefaults.DragHandle()
+            }
+        }
     ) {
         Column(Modifier.fillMaxWidth().imePadding()) {
             Column(Modifier.padding(horizontal = 20.dp)) {
@@ -571,41 +613,6 @@ internal fun FollaDestrezasSheet(
                 }
             }
         }
-    }
-}
-
-/**
- * Zona do alto do panel de avaliación: tirando cara abaixo desde aquí (máis de ~56 dp) péchase o
- * panel. Fora desta zona non hai ningún arrastre que o peche, para non perder as cela marcadas.
- */
-@OptIn(ExperimentalMaterial3Api::class) // BottomSheetDefaults.DragHandle() é experimental
-@Composable
-private fun ZonaArrastrePechar(onPechar: () -> Unit) {
-    val limiar = with(LocalDensity.current) { 56.dp.toPx() }
-    var arrastrado by remember { mutableFloatStateOf(0f) }
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(40.dp)
-            .semantics { contentDescription = "Tira cara abaixo para pechar" }
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragStart = { arrastrado = 0f },
-                    onDragEnd = { arrastrado = 0f },
-                    onDragCancel = { arrastrado = 0f },
-                    onVerticalDrag = { cambio, dy ->
-                        cambio.consume()
-                        arrastrado += dy
-                        if (arrastrado > limiar) {
-                            arrastrado = 0f
-                            onPechar()
-                        }
-                    }
-                )
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        BottomSheetDefaults.DragHandle()
     }
 }
 

@@ -19,6 +19,7 @@ jobs:
       - name: Usar a réplica de Maven Central de Google nesta comprobación
         run: |
           sed -i '/^        mavenCentral()/i\        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }' settings.gradle.kts
+      - run: bash gradlew assembleDebug assembleDebugAndroidTest testDebugUnitTest compileReleaseKotlin --console=plain -Dorg.gradle.jvmargs=-Xmx4g
       - name: Preparar emulador Android
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
@@ -34,7 +35,6 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -avd Proba -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -memory 2048 -cores 2 > /tmp/emu.log 2>&1 &
           sleep 6
           kill -0 $! || { tail -45 /tmp/emu.log; exit 1; }
-          bash gradlew assembleDebug assembleDebugAndroidTest testDebugUnitTest compileReleaseKotlin --console=plain -Dorg.gradle.jvmargs=-Xmx4g
           timeout 40 adb wait-for-device || { tail -40 /tmp/emu.log; exit 1; }
           for i in {1..100}; do
             if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
@@ -46,5 +46,5 @@ jobs:
           sleep 4
           adb install -t app/build/outputs/apk/debug/app-debug.apk
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb shell am instrument -w -e class com.notazas.mobil.ui.screens.probas.MarcoCamaraTest com.notazas.mobil.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/proba.log
+          adb shell am instrument -w -e class com.notazas.mobil.ui.screens.probas.MarcoCamaraTest,com.notazas.mobil.datos.offline.CacheContaTest com.notazas.mobil.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/proba.log
           grep -q 'OK (' /tmp/proba.log

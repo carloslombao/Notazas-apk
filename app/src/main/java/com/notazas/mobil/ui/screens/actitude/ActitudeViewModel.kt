@@ -1,5 +1,6 @@
 package com.notazas.mobil.ui.screens.actitude
 
+import com.notazas.mobil.datos.modelos.distinguirHomonimos
 import android.app.Application
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -112,7 +113,8 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
                     grupos = grupos,
                     asignacionSeleccionada = asignacion,
                     trimestres = trimestres,
-                    trimestre = activo ?: trimestres.firstOrNull(),
+                    trimestre = trimestres.singleOrNull { it.orde == SeleccionActual.trimestreOrde(getApplication()) }
+                        ?: activo ?: trimestres.firstOrNull(),
                     aspectos = aspectos,
                     semanas = semanas,
                     semanaSeleccionada = semanas.semanaActual()
@@ -170,6 +172,7 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun cargarAlumnosOffline(asignacion: Asignacion, entradasCacheadas: List<com.notazas.mobil.datos.offline.CacheAsignacionEntrada>) {
+        if (asignacion.id != estado.asignacionSeleccionada?.id) return
         // Unha asignación "miña" en offline pode representar varias
         // materias do mesmo grupo (agrupadas por grupo_id sintético);
         // calquera delas serve para ler/escribir a actitude (é
@@ -182,7 +185,7 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
         entradaOfflineActual = entrada
         estado = estado.copy(
             cargando = false,
-            alumnos = construirAlumnosOffline(entrada).ordenadosPorNome { it.nome_completo }
+            alumnos = construirAlumnosOffline(entrada).distinguirHomonimos().ordenadosPorNome { it.nome_completo }
         )
         cargarAvaliacionsOffline()
     }
@@ -202,13 +205,14 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
     fun seleccionarTrimestre(t: Trimestre) {
         if (estado.gardando || estado.trimestre == t) return
         SeleccionActual.gardarTrimestre(getApplication(), t.orde)
-        estado = estado.copy(trimestre = t, avaliacions = emptyMap())
+        estado = estado.copy(trimestre = t, avaliacions = emptyMap(), erro = null)
         if (estado.modoFoiraDeLina) cargarAvaliacionsOffline() else cargarAvaliacions()
     }
 
     fun seleccionarAsignacion(asignacion: Asignacion) {
         SeleccionActual.gardarGrupo(getApplication(), asignacion.grupo)
-        estado = estado.copy(asignacionSeleccionada = asignacion)
+        entradaOfflineActual = null
+        estado = estado.copy(asignacionSeleccionada = asignacion, alumnos = emptyList(), avaliacions = emptyMap())
         if (estado.modoFoiraDeLina) {
             viewModelScope.launch {
                 val contexto = getApplication<Application>()
@@ -239,7 +243,7 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
                 if (estado.asignacionSeleccionada?.id != asignacion.id) return@launch
                 estado = estado.copy(
                     cargando = false,
-                    alumnos = resposta.filas.ordenadosPorNome { it.nome_completo }
+                    alumnos = resposta.filas.distinguirHomonimos().ordenadosPorNome { it.nome_completo }
                 )
                 cargarAvaliacions()
             } catch (e: CancellationException) {
@@ -251,8 +255,7 @@ class ActitudeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /** Pide ao servidor a avaliación da semana elixida de cada alumno
-     * (en paralelo) para saber quen está avaliado e con que media. */
+    /** Unha consulta por grupo. Os servidores antigos precisan unha por alumno. */
     private fun cargarAvaliacions() {
         val asignacion = estado.asignacionSeleccionada ?: return
         val semana = estado.semanaSeleccionada ?: return

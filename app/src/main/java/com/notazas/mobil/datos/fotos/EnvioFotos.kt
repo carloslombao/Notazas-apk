@@ -97,7 +97,7 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
         exclusividade.withLock {
             SesionLocal.iniciar(applicationContext)
             val conta = SesionLocal.cargar()?.contaFotos
-            fun aviso(texto: String) = EstadoEnvios.rexistrar(applicationContext, conta, "Fotos", texto)
+            suspend fun aviso(texto: String) = EstadoEnvios.rexistrar(applicationContext, conta, "Fotos", texto)
             try {
                 enviar()
             } catch (e: CancellationException) {

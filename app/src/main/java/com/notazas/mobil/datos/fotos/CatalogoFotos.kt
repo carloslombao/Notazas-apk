@@ -27,11 +27,14 @@ internal fun catalogoFotos(
     val grupo = centro.cursos.singleOrNull {
         it.nome == materia.curso_nome && it.ano_academico == materia.ano_academico
     }?.grupos?.singleOrNull { it.letra == materia.grupo_letra }
-    val matricula = materia.alumnado.map { it.apelidos to it.nome }.toSet()
+    val matricula = materia.alumnado.filter { it.qr_uid.isNullOrBlank() }.map { it.apelidos to it.nome }.toSet()
+    val coaChave = materia.alumnado.mapNotNull { it.qr_uid }.toSet()
+    val nomes = grupo?.alumnado.orEmpty().filter { it.activo }.groupingBy { it.apelidos to it.nome }.eachCount()
     val codigos = centro.cursos.filter { it.ano_academico == materia.ano_academico }
         .flatMap { it.grupos }.flatMap { it.alumnado }.filter { it.activo }.groupingBy { it.qr_uid }.eachCount()
     val alumnos = grupo?.alumnado.orEmpty()
-        .filter { it.activo && it.qr_uid.isNotBlank() && (it.apelidos to it.nome) in matricula }
+        .filter { it.activo && it.qr_uid.isNotBlank() &&
+            (it.qr_uid in coaChave || ((it.apelidos to it.nome) in matricula && nomes[it.apelidos to it.nome] == 1)) }
         .filter { codigos[it.qr_uid] == 1 }
         .associate { it.qr_uid to "${it.nome} ${it.apelidos}".trim() }
     MateriaFotos(

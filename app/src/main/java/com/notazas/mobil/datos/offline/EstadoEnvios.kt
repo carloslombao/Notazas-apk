@@ -15,7 +15,7 @@ internal object EstadoEnvios {
     private fun prefs(c: Context, conta: String) = c.getSharedPreferences("envios_$conta", Context.MODE_PRIVATE)
 
     // Só se persisten datas e avisos xenéricos. Os nomes lense dos rexistros cifrados.
-    fun rexistrar(c: Context, conta: String?, tipo: String, aviso: String? = null) {
+    suspend fun rexistrar(c: Context, conta: String?, tipo: String, aviso: String? = null) {
         if (conta == null || SesionLocal.cargar()?.contaFotos != conta) return
         val editor = prefs(c, conta).edit()
         if (aviso == null) editor.putLong(tipo, System.currentTimeMillis())

@@ -1,6 +1,7 @@
 package com.notazas.mobil.datos.local
 
 import android.content.Context
+import com.notazas.mobil.datos.fotos.contaFotos
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -33,6 +34,8 @@ data class SesionGardada(val token: String, val usuario: UsuarioSelector, val se
  * borra o vello, para non obrigar a ninguén a iniciar sesión de novo.
  */
 object SesionLocal {
+    @Volatile internal var contaSeleccion: String? = null
+        private set
     private lateinit var appContext: Context
 
     fun iniciar(context: Context) {
@@ -99,17 +102,19 @@ object SesionLocal {
             .putString(Claves.USUARIO_AVATAR_COR, usuario.avatar_cor)
             .putString(Claves.SERVIDOR, servidor)
             .commit() // síncrono: garante que xa está no disco ao rematar
-        Log.d(TAG, "gardar(): usuario=${usuario.nome}, servidor=$servidor, commit=$ok")
+        check(ok)
+        contaSeleccion = SesionGardada(token, usuario, servidor).contaFotos
     }
 
     suspend fun limpar() = withContext(Dispatchers.IO) {
+        contaSeleccion = null
         prefs().edit().clear().commit()
         Log.d(TAG, "limpar(): sesión borrada")
     }
 
     suspend fun actualizarServidor(servidor: String) = withContext(Dispatchers.IO) {
         prefs().edit().putString(Claves.SERVIDOR, servidor).commit()
-        Log.d(TAG, "actualizarServidor(): $servidor")
+        contaSeleccion = cargar()?.contaFotos
     }
 
     suspend fun cargar(): SesionGardada? = withContext(Dispatchers.IO) {
@@ -131,6 +136,6 @@ object SesionLocal {
             token = token,
             usuario = UsuarioSelector(id, nome, apelidos, rol, avatarCor),
             servidor = servidor
-        )
+        ).also { contaSeleccion = it.contaFotos }
     }
 }

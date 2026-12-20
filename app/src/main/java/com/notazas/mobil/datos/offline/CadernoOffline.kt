@@ -169,7 +169,7 @@ fun construirCadernoOffline(
         }
 
         FilaAlumnoGradebook(
-            alumno_id = a.idLocal,
+            alumno_id = a.idLocal, qr_uid = a.qr_uid,
             nome_completo = "${a.apelidos}, ${a.nome}",
             nota_final = notaFinal,
             actitude_media = mediaActitude,

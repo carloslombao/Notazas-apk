@@ -55,7 +55,7 @@ fun idAlumnoOffline(nome: String, apelidos: String): Int = claveAlumno(nome, ape
 fun construirAlumnosOffline(entrada: CacheAsignacionEntrada): List<FilaAlumnoGradebook> =
     entrada.snapshot.alumnado.map { a ->
         FilaAlumnoGradebook(
-            alumno_id = a.idLocal,
+            alumno_id = a.idLocal, qr_uid = a.qr_uid,
             nome_completo = "${a.apelidos}, ${a.nome}"
         )
     }

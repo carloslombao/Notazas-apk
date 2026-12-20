@@ -1,5 +1,6 @@
 package com.notazas.mobil.ui.screens.destrezas
 
+import com.notazas.mobil.datos.modelos.distinguirHomonimos
 import android.app.Application
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -176,7 +177,7 @@ class DestrezasViewModel(application: Application) : AndroidViewModel(applicatio
             cargando = false,
             columnas = probas,
             columnaSeleccionadaId = elixida,
-            alumnos = construirAlumnosOffline(entrada).ordenadosPorNome { it.nome_completo }
+            alumnos = construirAlumnosOffline(entrada).distinguirHomonimos().ordenadosPorNome { it.nome_completo }
         )
         cargarNotasOffline()
     }
@@ -273,7 +274,7 @@ class DestrezasViewModel(application: Application) : AndroidViewModel(applicatio
                     cargandoColumnas = false,
                     columnas = probas,
                     columnaSeleccionadaId = elixida,
-                    alumnos = resposta.filas.ordenadosPorNome { it.nome_completo }
+                    alumnos = resposta.filas.distinguirHomonimos().ordenadosPorNome { it.nome_completo }
                 )
                 cargarNotas()
             } catch (e: CancellationException) {

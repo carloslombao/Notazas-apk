@@ -1,5 +1,6 @@
 package com.notazas.mobil.ui.screens.caderno
 
+import com.notazas.mobil.datos.modelos.distinguirHomonimos
 import android.app.Application
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -161,6 +162,7 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
     private fun unirAlumnos(materias: List<MateriaCaderno>): List<AlumnoCaderno> =
         materias.flatMap { it.filas }
             .distinctBy { it.alumno_id }
+            .distinguirHomonimos()
             .map { AlumnoCaderno(it.alumno_id, it.nome_completo) }
             .ordenadosPorNome { it.nomeCompleto }
 

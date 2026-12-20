@@ -1,7 +1,6 @@
 package com.notazas.mobil.datos.local
 
 import android.content.Context
-import com.notazas.mobil.datos.fotos.contaFotos
 
 /**
  * Última materia (asignación) e trimestre que elixiu o profesor, compartidos entre as pantallas
@@ -16,7 +15,7 @@ object SeleccionActual {
     private const val CLAVE_GRUPO = "grupo_nome"
 
     private fun prefs(contexto: Context) =
-        contexto.applicationContext.getSharedPreferences(FICHEIRO + "_" + SesionLocal.cargar()?.contaFotos, Context.MODE_PRIVATE)
+        contexto.applicationContext.getSharedPreferences(FICHEIRO + "_" + SesionLocal.contaSeleccion, Context.MODE_PRIVATE)
 
     fun gardarActivo(contexto: Context, orde: Int) {
         prefs(contexto).edit().putInt("activo", orde).apply()

@@ -207,8 +207,12 @@ internal fun CamaraTraballos(
             confirmButton = { TextButton(onClick = { revisar = false; lectura = null; repetir = true }) { Text("Repetir foto") } }
         )
         val actual = lectura?.takeIf { !repetir || it.uid == ultima?.datos?.qr }
+        fun etiqueta(uid: String): String {
+            val nome = destino.alumnos.getValue(uid)
+            return if (destino.alumnos.values.count { it == nome } > 1) "$nome · ${uid.takeLast(4)}" else nome
+        }
         val estado = if (ocupada) "Gardando…" else if (repetir) "Repetir · ${ultima?.datos?.alumno}"
-            else actual?.let { destino.alumnos.getValue(it.uid) } ?: mensaxe
+            else actual?.let { etiqueta(it.uid) } ?: mensaxe
         val envio = listOfNotNull(aviso, "Pendentes de envío: $pendentes").joinToString(" · ")
         val placa = Color.Black.copy(alpha = 0.66f)
         val forma = RoundedCornerShape(16.dp)
@@ -257,7 +261,7 @@ internal fun CamaraTraballos(
                 if (actual != null) {
                     val zona = actual.zona
                     Text(
-                        destino.alumnos.getValue(actual.uid),
+                        etiqueta(actual.uid),
                         modifier = Modifier.layout { medible, limites ->
                             val etiqueta = medible.measure(limites.copy(minWidth = 0, minHeight = 0))
                             val x = if (zona.right + etiqueta.width <= limites.maxWidth) zona.right else zona.left - etiqueta.width

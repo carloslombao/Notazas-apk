@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.notazas.mobil.datos.fotos.*
+import com.notazas.mobil.datos.local.SeleccionActual
 import com.notazas.mobil.datos.local.SesionLocal
 import com.notazas.mobil.datos.modelos.Asignacion
 import com.notazas.mobil.datos.modelos.AsignacionManualIn
@@ -56,6 +57,7 @@ data class ResultadoFoto(
 data class SubirTraballosUiState(
     val cargando: Boolean = true,
     val senServidor: Boolean = false,
+    val desdeBox: Boolean = false,
     val erro: String? = null,
     val asignacions: List<Asignacion> = emptyList(),
     val asignacionSeleccionada: Asignacion? = null,
@@ -140,24 +142,27 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun cargarOffline() {
-        catalogo = withContext(Dispatchers.IO) {
-            if (conta.isEmpty()) emptyList() else try {
-                AlmacenFotos(getApplication(), conta).lerCatalogo()
-            } catch (_: Exception) {
-                emptyList()
-            }
-        }
+        estado = estado.copy(cargando = true, cargandoColumnas = false)
+        val resultado = catalogoSenServidor(getApplication(), conta)
+        catalogo = resultado.materias
         val materias = catalogo.map { it.asignacion }
-        if (materias.isEmpty()) {
-            estado = estado.copy(cargando = false, cargandoColumnas = false, columnas = emptyList(),
-                columnaSeleccionadaId = null, erro = "Conéctate ao servidor para descargar os traballos e os QR.")
+        val previa = estado.asignacionSeleccionada
+        val seleccion = materias.singleOrNull { previa != null && it.grupo == previa.grupo && it.materia == previa.materia }
+            ?: materias.firstOrNull()
+        val orde = estado.trimestreSeleccionado?.orde ?: SeleccionActual.trimestreOrde(getApplication())
+        val trimestre = TRIMESTRES_OFFLINE.find { it.orde == orde } ?: TRIMESTRES_OFFLINE.first()
+        estado = estado.copy(
+            cargando = false, senServidor = true, desdeBox = resultado.desdeBox,
+            asignacions = materias, asignacionSeleccionada = seleccion,
+            trimestres = TRIMESTRES_OFFLINE, trimestreSeleccionado = trimestre,
+            columnas = emptyList(), alumnos = emptyList(), columnaSeleccionadaId = null, erro = null
+        )
+        if (seleccion == null) {
+            val aviso = if (resultado.desdeBox) "Non hai materias propias dispoñibles en BoxAbalar."
+                else "Sen copia local. Conéctate ao servidor ou accede a BoxAbalar co QR de acceso de Notazas."
+            estado = estado.copy(erro = aviso)
             return
         }
-        val seleccion = materias.find { it.id == estado.asignacionSeleccionada?.id } ?: materias.first()
-        val trimestre = TRIMESTRES_OFFLINE.find { it.nome == estado.trimestreSeleccionado?.nome }
-            ?: TRIMESTRES_OFFLINE.first()
-        estado = estado.copy(cargando = false, senServidor = true, asignacions = materias,
-            asignacionSeleccionada = seleccion, trimestres = TRIMESTRES_OFFLINE, trimestreSeleccionado = trimestre)
         columnasOffline(seleccion, trimestre)
     }
 
@@ -286,14 +291,19 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                 val sesion = checkNotNull(SesionLocal.cargar())
                 check(sesion.contaFotos == conta && sesion.servidor == ApiClient.servidorActual())
                 val almacen = AlmacenFotos(getApplication(), conta)
-                if (!estado.senServidor) {
-                    catalogo = try {
+                val datos = if (estado.senServidor) {
+                    catalogo.single { it.asignacion.id == materia.id }
+                } else {
+                    val dispoñibles = try {
                         actualizarCatalogo(ApiClient.paraFotos(sesion), almacen, materia.id, trimestre.nome, estado.columnas)
                     } catch (_: java.io.IOException) {
-                        withContext(Dispatchers.IO) { almacen.lerCatalogo() }
+                        catalogoSenServidor(getApplication(), conta).materias
+                    }
+                    dispoñibles.single {
+                        it.asignacion.grupo == materia.grupo && it.asignacion.materia == materia.materia &&
+                            (it.asignacion.id < 0 || it.asignacion.id == materia.id)
                     }
                 }
-                val datos = catalogo.single { it.asignacion.id == materia.id }
                 check(datos.alumnos.isNotEmpty())
                 val traballos = datos.traballos[trimestre.nome].orEmpty()
                 val uid = if (estado.senServidor) {
@@ -310,7 +320,7 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                estado = estado.copy(erro = "Non se puideron obter os QR deste grupo. Actualiza co servidor conectado.")
+                estado = estado.copy(erro = "Non se puideron obter os QR deste grupo. Actualiza con conexión a BoxAbalar ou ao servidor.")
             } finally {
                 preparando = false
             }

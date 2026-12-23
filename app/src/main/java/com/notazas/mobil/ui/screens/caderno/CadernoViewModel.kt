@@ -385,7 +385,7 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
 
     /** Garda a nota dunha columna (exame, traballo ou recuperación) dunha materia.
      * `onFeito` só se chama se se gardou ben. */
-    fun gardarNota(asignacionId: Int, columnaId: Int, alumnoId: Int, valor: Double?, desfacer: Boolean = false, onFeito: () -> Unit = {}) {
+    fun gardarNota(asignacionId: Int, columnaId: Int, alumnoId: Int, valor: Double?, desfacer: Boolean = false, estrelas: List<Int>? = null, onFeito: () -> Unit = {}) {
         if (estado.gardando) return
         val trimestre = estado.trimestreSeleccionado ?: return
         val fila = estado.materia(asignacionId)?.filas?.singleOrNull { it.alumno_id == alumnoId } ?: return
@@ -416,7 +416,7 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
                         val col = checkNotNull(columnaOfflinePorId(actual, trimestre.nome, columnaId))
                         val clave = actual.snapshot.clave(checkNotNull(alumnoOfflinePorId(actual, alumnoId)))
                         comprobar(actual.snapshot.trimestres[trimestre.nome]?.notaDe(clave, col)?.valor)
-                        gardarNotaOffline(actual, trimestre.nome, col, alumno.nome, alumno.apelidos, valor, alumnoId)
+                        gardarNotaOffline(actual, trimestre.nome, col, alumno.nome, alumno.apelidos, valor, alumnoId, estrelas)
                     }
                     gardarOfflineYRefrescar(nova)
                 } else {
@@ -426,7 +426,7 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
                     // O backend sobrescribe sempre o criterio: hai que reenviar o actual.
                     ApiClient.servizo.gardarNota(
                         NotaUpdateIn(
-                            columna_id = columnaId, alumno_id = alumnoId, valor = valor,
+                            columna_id = columnaId, alumno_id = alumnoId, valor = valor, estrelas = estrelas,
                             criterio_recuperacion = info?.criterio,
                             columna_recuperacion_elixida_id = info?.columna_elixida_id
                         )
@@ -434,7 +434,7 @@ class CadernoViewModel(application: Application) : AndroidViewModel(application)
                     estado = estado.copy(gardando = false, ultimoGardado = Triple(asignacionId, columnaId, alumnoId))
                     refrescarMateriaOnline(asignacionId)
                 }
-                cambio = if (desfacer || anterior == valor) null else
+                cambio = if (desfacer || estrelas != null || anterior == valor) null else
                     CambioNota(asignacionId, columnaId, alumnoId, trimestre.id, anterior, valor, fila.nome_completo)
                 if (desfacer) estado = estado.copy(aviso = "Nota restaurada.", ultimoGardado = null)
                 onFeito()

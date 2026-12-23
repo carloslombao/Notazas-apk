@@ -49,6 +49,12 @@ import retrofit2.http.Streaming
 // trimestres.py). Engadiremos aquí o resto (alumnos, actitude,
 // exames, traballos...) nas seguintes fases.
 interface NotazasApiService {
+    @GET("gradebook/rubricas")
+    suspend fun rubricas(): List<com.notazas.mobil.datos.modelos.Rubrica>
+
+    @POST("gradebook/rubricas")
+    suspend fun gardarRubrica(@Body modelo: com.notazas.mobil.datos.modelos.Rubrica): com.notazas.mobil.datos.modelos.Rubrica
+
 
     @GET("auth/usuarios")
     suspend fun listarUsuarios(): List<UsuarioSelector>

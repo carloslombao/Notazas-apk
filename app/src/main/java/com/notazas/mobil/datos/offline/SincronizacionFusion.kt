@@ -213,6 +213,7 @@ private fun fusionarTrimestre(
         }
 
         var col = finais[fi]
+        if (col.tipo == "traballo" && col.rubrica == null) col = col.copy(rubrica = c.rubrica)
         if (remotoGana(meta(col), col.modificado_en, meta(c), c.modificado_en)) {
             val pctAntigas = listOf(col.pct_listening, col.pct_reading, col.pct_speaking)
             var nova = col.copy(nome = c.nome, data = c.data, modificado_en = c.modificado_en)
@@ -340,11 +341,11 @@ private fun fusionarNotaSimple(
     existente: SnapshotNota?, elixidaLocal: Int?, n: SnapshotNota, elixidaRemota: Int?
 ): Pair<SnapshotNota, Int?> {
     if (existente == null) return n to elixidaRemota
-    val local = listOf(existente.valor, existente.es_recuperacion, existente.criterio_recuperacion, elixidaLocal)
-    val remota = listOf(n.valor, n.es_recuperacion, n.criterio_recuperacion, elixidaRemota)
+    val local = listOf(existente.valor, existente.es_recuperacion, existente.criterio_recuperacion, elixidaLocal, existente.estrelas)
+    val remota = listOf(n.valor, n.es_recuperacion, n.criterio_recuperacion, elixidaRemota, n.estrelas)
     return if (remotoGana(local, existente.modificado_en, remota, n.modificado_en)) {
         existente.copy(
-            valor = n.valor, es_recuperacion = n.es_recuperacion, criterio_recuperacion = n.criterio_recuperacion,
+            valor = n.valor, estrelas = n.estrelas, es_recuperacion = n.es_recuperacion, criterio_recuperacion = n.criterio_recuperacion,
             modificado_en = n.modificado_en
         ) to elixidaRemota
     } else existente to elixidaLocal

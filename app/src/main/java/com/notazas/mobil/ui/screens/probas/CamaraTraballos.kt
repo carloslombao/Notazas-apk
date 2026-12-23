@@ -73,7 +73,11 @@ internal fun CamaraTraballos(
     local: Boolean,
     onFoto: (ImageProxy, String, Boolean) -> Unit,
     onErro: () -> Unit,
-    onPechar: () -> Unit
+    onPechar: () -> Unit,
+    rubrica: com.notazas.mobil.datos.modelos.Rubrica?,
+    adicionais: Set<String>,
+    valoracions: Map<String, List<Int>>,
+    aplicar: (RevisionFoto, Set<String>, List<Int>?, () -> Unit) -> Unit
 ) {
     val contexto = LocalContext.current
     var permiso by remember {
@@ -114,7 +118,8 @@ internal fun CamaraTraballos(
         var lectura by remember { mutableStateOf<Lectura?>(null) }
         var mensaxe by remember { mutableStateOf("Enfoca o QR da mesa") }
         var lista by remember { mutableStateOf(false) }
-        val bloqueada by rememberUpdatedState(ocupada)
+        var revisar by remember { mutableStateOf(false) }
+        val bloqueada by rememberUpdatedState(ocupada || revisar)
 
         DisposableEffect(ciclo, destino) {
             val lector = BarcodeScanning.getClient(opcionsQr)
@@ -176,7 +181,6 @@ internal fun CamaraTraballos(
             lectura = null
         }
         var verLista by remember { mutableStateOf(false) }
-        var revisar by remember { mutableStateOf(false) }
         var repetir by remember(ultima) { mutableStateOf(false) }
         val faltan = destino.alumnos.filterKeys { it !in feitos }
         if (verLista) AlertDialog(
@@ -193,20 +197,11 @@ internal fun CamaraTraballos(
             },
             confirmButton = { TextButton(onClick = { verLista = false }) { Text("Volver") } }
         )
-        if (revisar && ultima != null) AlertDialog(
-            onDismissRequest = { revisar = false },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(ultima.datos.alumno, fontWeight = FontWeight.Bold)
-                    AsyncImage(model = ultima.jpeg, contentDescription = "Última foto",
-                        modifier = Modifier.fillMaxWidth().height(240.dp))
-                    Text("Se xa comezou o envío, conservaranse as dúas fotos. Podes borrar a anterior no caderno.")
-                }
-            },
-            dismissButton = { TextButton(onClick = { revisar = false }) { Text("Volver") } },
-            confirmButton = { TextButton(onClick = { revisar = false; lectura = null; repetir = true }) { Text("Repetir foto") } }
-        )
-        val actual = lectura?.takeIf { !repetir || it.uid == ultima?.datos?.qr }
+        if (revisar && ultima != null) {
+            RevisarCaptura(destino, ultima, rubrica, adicionais, valoracions[ultima.datos.qr], ocupada, aviso,
+                aplicar, { revisar = false; lectura = null }, { revisar = false; lectura = null; repetir = true })
+        }
+        val actual = lectura?.takeIf { !revisar && (!repetir || it.uid == ultima?.datos?.qr) }
         fun etiqueta(uid: String): String {
             val nome = destino.alumnos.getValue(uid)
             return if (destino.alumnos.values.count { it == nome } > 1) "$nome · ${uid.takeLast(4)}" else nome
@@ -233,9 +228,9 @@ internal fun CamaraTraballos(
                             maxLines = 1, color = Color.White)
                     }
                     if (ultima != null) {
-                        TextButton(onClick = { if (repetir) repetir = false else revisar = true }, enabled = !ocupada,
+                        TextButton(onClick = { if (repetir) repetir = false else { lectura = null; revisar = true } }, enabled = !ocupada,
                             colors = ButtonDefaults.textButtonColors(containerColor = placa)) {
-                            Text(if (repetir) "Cancelar" else "Última", color = Color.White)
+                            Text(if (repetir) "Cancelar" else if (rubrica != null) "★ Avaliar" else "Foto +", color = Color.White)
                         }
                     }
                     if (horizontal) {

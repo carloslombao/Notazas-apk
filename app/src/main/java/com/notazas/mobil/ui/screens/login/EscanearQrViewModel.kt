@@ -58,14 +58,13 @@ class EscanearQrViewModel(application: Application) : AndroidViewModel(applicati
 
         viewModelScope.launch {
             try {
-                val resposta = ApiClient.servizo.canxearQrAprovisionamento(CanxearQrIn(codigo))
+                val resposta = ApiClient.servizo.canxearQrAprovisionamento(CanxearQrIn(codigo, com.notazas.mobil.datos.local.ChaveMobil.publica()))
 
-                // A resposta do canxeo non trae o id numérico nin a cor do
-                // avatar (necesarios para UsuarioSelector); completámolos
-                // coa lista pública de usuarios do mesmo servidor.
+                // Nas versións antigas do servidor só recibimos o nome.
                 val usuarios = ApiClient.servizo.listarUsuarios()
                 val coincidencias = usuarios.filter {
-                    it.nome.equals(resposta.nome, ignoreCase = true) && it.apelidos.equals(resposta.apelidos, ignoreCase = true)
+                    if (resposta.usuario_id != null) it.id == resposta.usuario_id else
+                        it.nome.equals(resposta.nome, ignoreCase = true) && it.apelidos.equals(resposta.apelidos, ignoreCase = true)
                 }
                 val usuarioCompleto = when {
                     coincidencias.size == 1 -> coincidencias.first()
@@ -79,7 +78,8 @@ class EscanearQrViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
 
-                SesionLocal.gardar(resposta.token_acceso_remoto, usuarioCompleto, ApiClient.servidorActual())
+                check(ApiClient.servidorActual() == "http://$ip:$porto/")
+                SesionLocal.gardar(resposta.token_acceso_remoto, usuarioCompleto, ApiClient.servidorActual(), resposta.dispositivo)
                 CredenciaisRemotas.gardar(
                     CredenciaisRemotasGardadas(
                         contaFotos = SesionLocal.cargar()?.contaFotos,

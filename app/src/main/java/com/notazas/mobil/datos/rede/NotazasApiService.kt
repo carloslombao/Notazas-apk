@@ -157,6 +157,12 @@ interface NotazasApiService {
     @POST("nextcloud/sync")
     suspend fun sincronizarServidor(): SincronizacionServidorOut
 
+    @PUT("gradebook/{asignacionId}/traballos/{uid}")
+    suspend fun crearTraballoPendente(
+        @Path("asignacionId") asignacionId: Int, @Path("uid") uid: String,
+        @Body datos: ColumnaCreate
+    ): ColumnaOut
+
     @POST("gradebook/{asignacionId}/columnas")
     suspend fun crearColumna(
         @Path("asignacionId") asignacionId: Int,

@@ -169,7 +169,7 @@ internal suspend fun catalogoSenServidor(contexto: Context, conta: String): Cata
         CacheOffline.recuperarAnteriores(contexto)
         val cache = CacheOffline.listarAsignacionsCacheadas(contexto).filter { it.contaLocal == conta }
         val doCaderno = CacheOffline.lerCentro(contexto)?.let { catalogoFotos(cache, it.snapshot) }.orEmpty()
-        if (SesionLocal.cargar() != sesion) return@withContext CatalogoCamara(emptyList(), false)
+        if (!sesion.mesma(SesionLocal.cargar())) return@withContext CatalogoCamara(emptyList(), false)
         val local = CatalogoCamara(gardado + doCaderno.filter { nova ->
             nova.alumnos.isNotEmpty() && gardado.none { it.ano == nova.ano &&
                 it.asignacion.materia == nova.asignacion.materia && it.asignacion.grupo == nova.asignacion.grupo }
@@ -191,7 +191,7 @@ internal suspend fun catalogoSenServidor(contexto: Context, conta: String): Cata
                 jsonFotos.decodeFromString<SnapshotAsignacion>(FernetCifrado.descifrar(cifrado, acceso.notazasFieldKey))
             }
         }
-        if (SesionLocal.cargar() != sesion) return@withContext CatalogoCamara(emptyList(), false)
+        if (!sesion.mesma(SesionLocal.cargar())) return@withContext CatalogoCamara(emptyList(), false)
         tentarLectura { almacen.gardarCatalogo(materias) }
         CatalogoCamara(materias, true)
     }

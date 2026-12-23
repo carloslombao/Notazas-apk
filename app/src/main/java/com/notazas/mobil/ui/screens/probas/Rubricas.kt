@@ -32,14 +32,14 @@ import java.io.ByteArrayOutputStream
 private val formato = Json { prettyPrint = true }
 
 @Composable
-internal fun EditorRubrica(onCambio: (Rubrica?, Boolean) -> Unit) {
+internal fun EditorRubrica(local: Boolean, iniciais: List<Rubrica>, onCambio: (Rubrica?, Boolean) -> Unit) {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     var modo by rememberSaveable { mutableStateOf("Sen rúbrica") }
     var nome by rememberSaveable { mutableStateOf("") }
     var nomes by rememberSaveable { mutableStateOf(listOf("")) }
     var pesos by rememberSaveable { mutableStateOf(listOf("1")) }
-    var modelos by remember { mutableStateOf(emptyList<Rubrica>()) }
+    var modelos by remember { mutableStateOf(iniciais) }
     var aviso by rememberSaveable { mutableStateOf("") }
     var exportar by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
@@ -51,8 +51,9 @@ internal fun EditorRubrica(onCambio: (Rubrica?, Boolean) -> Unit) {
     }.getOrNull()
     LaunchedEffect(r, sen) { onCambio(r, sen || r != null) }
     LaunchedEffect(Unit) {
+        if (local) return@LaunchedEffect
         try {
-            modelos = ApiClient.servizo.rubricas()
+            modelos = (ApiClient.servizo.rubricas() + iniciais).distinct()
             dispoñible = true
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { aviso = "Non se puideron cargar os modelos. Revisa a conexión e actualiza o servidor." }
@@ -102,9 +103,9 @@ internal fun EditorRubrica(onCambio: (Rubrica?, Boolean) -> Unit) {
         OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth()) { Text("$modo  ▾") }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Sen rúbrica · nota manual") }, onClick = { usar("Sen rúbrica") })
-            DropdownMenuItem(text = { Text("Proposta de Notazas") }, enabled = dispoñible,
+            DropdownMenuItem(text = { Text("Proposta de Notazas") },
                 onClick = { usar("Proposta de Notazas", Rubrica.proposta) })
-            DropdownMenuItem(text = { Text("Crear unha nova") }, enabled = dispoñible, onClick = { usar("Nova rúbrica") })
+            DropdownMenuItem(text = { Text("Crear unha nova") }, onClick = { usar("Nova rúbrica") })
             modelos.forEachIndexed { i, m ->
                 DropdownMenuItem(text = { Text("Reutilizar · ${m.nome} (${m.items.size}) · nº ${i+1}") },
                     onClick = { usar("Reutilizar · ${m.nome}", m) })
@@ -132,7 +133,7 @@ internal fun EditorRubrica(onCambio: (Rubrica?, Boolean) -> Unit) {
         if (r == null) Text("Completa os nomes sen repetir indicadores e revisa os pesos.", color = MaterialTheme.colorScheme.error)
         Row {
             TextButton(onClick = { nomes = nomes + ""; pesos = pesos + "1" }, enabled = nomes.size < 20) { Text("+ Indicador") }
-            TextButton(enabled = r != null && !gardando, onClick = {
+            if (dispoñible) TextButton(enabled = r != null && !gardando, onClick = {
                 if (r != null) scope.launch {
                     gardando = true
                     try {
@@ -145,6 +146,7 @@ internal fun EditorRubrica(onCambio: (Rubrica?, Boolean) -> Unit) {
                 }
             }) { Text("Gardar modelo") }
         }
+        if (local) Text("A rúbrica quedará gardada co traballo.", style = MaterialTheme.typography.bodySmall)
         if (r != null) TextButton(onClick = {
             exportar = formato.encodeToString(r)
             gardar.launch("rubrica-notazas.json")
@@ -156,7 +158,7 @@ internal fun EditorRubrica(onCambio: (Rubrica?, Boolean) -> Unit) {
             exportar = formato.encodeToString(Rubrica.proposta)
             gardar.launch("modelo-rubrica-notazas.json")
         }) { Text("Modelo JSON para IA") }
-        TextButton(enabled = dispoñible, onClick = { importar.launch(arrayOf("application/json","text/plain","application/octet-stream")) }) { Text("Importar JSON") }
+        TextButton(onClick = { importar.launch(arrayOf("application/json","text/plain","application/octet-stream")) }) { Text("Importar JSON") }
     }
     if (aviso.isNotBlank()) Text(aviso, style = MaterialTheme.typography.bodySmall)
 }

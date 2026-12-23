@@ -215,7 +215,7 @@ fun SubirTraballosScreen(
             }
             Text(
                 text = when (estado.paso) {
-                    PasoTraballos.TRABALLO -> "Subir fotos de traballos"
+                    PasoTraballos.TRABALLO -> "Traballos"
                     PasoTraballos.FOTOS -> estado.columnaSeleccionada?.nome ?: "Fotos"
                     PasoTraballos.SUBINDO -> if (estado.senServidor) "Procesando fotos" else "Subindo fotos"
                     PasoTraballos.RESULTADO -> "Resultado"
@@ -303,6 +303,7 @@ fun SubirTraballosScreen(
                 estado.asignacionSeleccionada?.let { "${it.materia} · ${it.grupo}" },
                 estado.trimestreSeleccionado?.nome
             ).joinToString(" · "),
+            local = estado.senServidor, modelos = viewModel.modelosLocais(),
             gardando = estado.gardandoNovo,
             erro = estado.erroNovo,
             onCrear = viewModel::crearTraballo,
@@ -384,6 +385,18 @@ private fun PasoTraballo(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                item {
+                    OutlinedButton(onClick = onNovo,
+                        enabled = estado.asignacionSeleccionada != null && estado.trimestreSeleccionado != null &&
+                            !estado.cargandoColumnas && !preparando,
+                        modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Novo traballo")
+                    }
+                    if (estado.senServidor) Text("Gárdase no móbil e enviarase ao conectar co servidor.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 when {
                     estado.cargandoColumnas -> item {
                         Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -393,8 +406,7 @@ private fun PasoTraballo(
 
                     estado.columnas.isEmpty() -> item {
                         Text(
-                            if (estado.senServidor) "Non hai traballos dispoñibles neste trimestre. Actualiza cando estean sincronizados."
-                            else "Aínda non hai traballos neste trimestre. Crea o primeiro.",
+                            "Aínda non hai traballos neste trimestre. Crea o primeiro.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -410,13 +422,6 @@ private fun PasoTraballo(
                 }
                 if (estado.erro != null) {
                     item { Text(estado.erro, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                }
-                if (!estado.senServidor) item {
-                    OutlinedButton(onClick = onNovo, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Novo traballo")
-                    }
                 }
             }
             val habilitado = estado.columnaSeleccionada != null && !estado.cargandoColumnas && !preparando
@@ -841,6 +846,7 @@ private fun MiniaturaResultado(resultado: ResultadoFoto, tamano: Dp, onClick: ((
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NovoTraballoSheet(
+    local: Boolean, modelos: List<com.notazas.mobil.datos.modelos.Rubrica>,
     subtitulo: String,
     gardando: Boolean,
     erro: String?,
@@ -884,7 +890,7 @@ private fun NovoTraballoSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            EditorRubrica { modelo, ok -> rubrica = modelo; valida = ok }
+            EditorRubrica(local, modelos) { modelo, ok -> rubrica = modelo; valida = ok }
 
             // Campo que abre o calendario. enabled = false evita o teclado
             // e deixa que o clic chegue ao .clickable do pai.
@@ -927,7 +933,7 @@ private fun NovoTraballoSheet(
                 ) { Text("Cancelar") }
                 Button(
                     onClick = { onCrear(nome, data?.toString(), rubrica) },
-                    enabled = !gardando && valida,
+                    enabled = !gardando && valida && nome.isNotBlank(),
                     modifier = Modifier.weight(1f).height(48.dp)
                 ) { Text(if (gardando) "Creando…" else "Crear") }
             }

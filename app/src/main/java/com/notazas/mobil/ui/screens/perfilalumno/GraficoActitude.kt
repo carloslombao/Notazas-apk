@@ -27,12 +27,9 @@ import androidx.compose.ui.unit.dp
 import com.notazas.mobil.datos.modelos.ActitudeSemanalOut
 import com.notazas.mobil.datos.modelos.AspectoActitudeOut
 
-private val PALETA_ASPECTOS = listOf(
-    Color(0xFF2170E4), // azul
-    Color(0xFFE5484D), // vermello
-    Color(0xFF10B981), // verde
-    Color(0xFF842BD2), // morado
-    Color(0xFFF6A609)  // ámbar (por se hai máis de 4 aspectos)
+internal val PALETA_ASPECTOS = listOf(
+    Color(0xFF188EE4), Color(0xFFFA565B), Color(0xFF1AB57E), Color(0xFF9956D6),
+    Color(0xFFFF962E), Color(0xFFE9C51A), Color(0xFF15ADBF), Color(0xFFED659E)
 )
 private val COR_PROMEDIO = Color(0xFF006C49)
 

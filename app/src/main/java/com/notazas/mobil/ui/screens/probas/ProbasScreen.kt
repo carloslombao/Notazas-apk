@@ -66,8 +66,8 @@ private fun EntradaProbas(onTraballos: () -> Unit, onDestrezas: () -> Unit, onEx
         )
         AccionProba(
             icona = Icons.Filled.PhotoLibrary,
-            titulo = "Subir fotos de traballos",
-            subtitulo = "Cámara con QR en directo ou fotos da galería",
+            titulo = "Traballos",
+            subtitulo = "Crear traballos, avaliar con rúbricas e subir fotos",
             activa = true,
             onClick = onTraballos
         )

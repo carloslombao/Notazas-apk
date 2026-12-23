@@ -7,7 +7,7 @@ import kotlinx.serialization.Serializable
 // propio código do QR fai de credencial dun só uso.
 
 @Serializable
-data class CanxearQrIn(val codigo: String)
+data class CanxearQrIn(val codigo: String, val chave_mobil: String? = null)
 
 @Serializable
 data class NextcloudPersoalOut(
@@ -27,5 +27,7 @@ data class CanxearQrOut(
     val nome: String,
     val apelidos: String,
     val email: String? = null,
-    val rol: String
+    val rol: String,
+    val usuario_id: Int? = null,
+    val dispositivo: String? = null
 )

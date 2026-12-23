@@ -16,12 +16,14 @@ data class UsuarioSelector(
 @Serializable
 data class LoginRequest(
     val usuario_id: Int,
-    val contrasinal: String
+    val contrasinal: String,
+    val chave_mobil: String? = null
 )
 
 @Serializable
 data class TokenResponse(
     val access_token: String,
     val token_type: String = "bearer",
-    val usuario: UsuarioSelector
+    val usuario: UsuarioSelector,
+    val dispositivo: String? = null
 )

@@ -153,7 +153,11 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun cargarOffline() {
         estado = estado.copy(cargando = true, cargandoColumnas = false)
         val resultado = catalogoSenServidor(getApplication(), conta)
-        catalogo = resultado.materias
+        val pendentesLocais = withContext(Dispatchers.IO) {
+            val almacen = AlmacenFotos(getApplication(), conta)
+            almacen.traballos().mapNotNull { runCatching { almacen.lerTraballo(it) }.getOrNull() }
+        }
+        catalogo = resultado.materias.map { it.conPendentes(pendentesLocais) }
         val materias = catalogo.map { it.asignacion }
         val previa = estado.asignacionSeleccionada
         val seleccion = materias.singleOrNull { previa != null && it.grupo == previa.grupo && it.materia == previa.materia }
@@ -247,12 +251,15 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Novo traballo ----------
 
+    internal fun modelosLocais(): List<Rubrica> = (catalogo.flatMap { it.traballos.values.flatten() }
+        .mapNotNull { it.rubrica } + estado.columnas.mapNotNull { it.rubrica }).distinct()
+
     fun abrirNovo() {
         estado = estado.copy(mostrarNovo = true, erroNovo = null)
     }
 
     fun pecharNovo() {
-        estado = estado.copy(mostrarNovo = false, erroNovo = null)
+        if (!estado.gardandoNovo) estado = estado.copy(mostrarNovo = false, erroNovo = null)
     }
 
     /** `data` en formato AAAA-MM-DD ou null (opcional, como na web). */
@@ -263,10 +270,25 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
             estado = estado.copy(erroNovo = "Escribe un nome para o traballo.")
             return
         }
-        if (estado.senServidor || estado.gardandoNovo) return
+        if (estado.gardandoNovo) return
         estado = estado.copy(gardandoNovo = true, erroNovo = null)
         viewModelScope.launch {
             try {
+                if (estado.senServidor) {
+                    val m = catalogo.single { it.asignacion.id == asignacion.id }
+                    val novo = TraballoPendente.novo(m, trimestre.nome, nome, data, rubrica)
+                    val app = getApplication<Application>()
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        check(SesionLocal.cargar()?.contaFotos == conta)
+                        AlmacenFotos(app, conta).gardarTraballo(novo)
+                        runCatching { EnvioFotos.programar(app) }
+                    }
+                    catalogo = catalogo.map { if (it == m) it.conPendentes(listOf(novo)) else it }
+                    columnasOffline(asignacion, trimestre)
+                    estado = estado.copy(mostrarNovo = false, gardandoNovo = false, erroNovo = null,
+                        columnaSeleccionadaId = estado.columnas.single { it.uid == novo.uid }.id)
+                    return@launch
+                }
                 val nova = ApiClient.servizo.crearColumna(
                     asignacion.id,
                     ColumnaCreate(trimestre_id = trimestre.id, tipo = "traballo", nome = nome.trim(), data = data, rubrica = rubrica)
@@ -280,7 +302,8 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                 val mensaxe = if (e is HttpException && e.code() == 403) {
                     "Non tes permiso para crear traballos nesta materia."
                 } else {
-                    "Non se puido crear o traballo. Comproba a conexión e proba de novo."
+                    if (estado.senServidor) "Non se puido gardar no móbil. Revisa a sesión e o espazo dispoñible."
+                    else "Non se puido confirmar a creación. Actualiza a lista antes de volver tentalo."
                 }
                 estado = estado.copy(gardandoNovo = false, erroNovo = mensaxe)
             }
@@ -340,7 +363,7 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 check(datos.alumnos.isNotEmpty())
                 check(estado.columnaSeleccionada == traballo && estado.asignacionSeleccionada == materia &&
-                    estado.trimestreSeleccionado == trimestre && sesion == SesionLocal.cargar())
+                    estado.trimestreSeleccionado == trimestre && sesion.mesma(SesionLocal.cargar()))
                 feitos = emptySet()
                 local = true
                 ultima = null
@@ -365,7 +388,7 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 adicionais = emptySet()
                 prepararReconto(destino)
-                check(estado.columnaSeleccionada == traballo && sesion == SesionLocal.cargar())
+                check(estado.columnaSeleccionada == traballo && sesion.mesma(SesionLocal.cargar()))
                 camara = destino
             } catch (e: CancellationException) {
                 throw e
@@ -571,7 +594,7 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                 val (total, revisar, conflitos) = withContext(Dispatchers.IO) {
                     val ficheiros = almacen.pendentes()
                     val notas = almacen.avaliacions()
-                    Triple(ficheiros.size + notas.size, ficheiros.count(almacen::precisaRevision),
+                    Triple(ficheiros.size + notas.size + almacen.traballos().size, ficheiros.count(almacen::precisaRevision),
                         notas.any(almacen::precisaRevision))
                 }
                 pendentes = total

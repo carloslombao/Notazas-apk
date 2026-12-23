@@ -144,7 +144,7 @@ fun AxustesScreen(usuario: UsuarioSelector, onPecharSesion: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     if (pendentes == 0) {
-                        "Sen cambios pendentes. Sincronizar fusiona nota a nota co que haxa en BoxAbalar (nunca o sobrescribe) e funciona tamén coa wifi do colexio. Notas, Actitude e Destrezas gardan primeiro no móbil."
+                        "Sen notas pendentes no caderno. Os novos traballos envíanse automaticamente a BoxAbalar. Podes consultar os envíos no detalle."
                     } else if (pendentes == 1) {
                         "1 materia ten cambios sen subir aínda."
                     } else {
@@ -191,7 +191,7 @@ fun AxustesScreen(usuario: UsuarioSelector, onPecharSesion: () -> Unit) {
 
         Spacer(Modifier.height(24.dp))
 
-        Text("Servidor (só para probas nun móbil real)", style = MaterialTheme.typography.bodyMedium)
+        Text("Servidor do centro · Cambiar de servidor pecha a sesión", style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = ipServidor,
@@ -201,11 +201,12 @@ fun AxustesScreen(usuario: UsuarioSelector, onPecharSesion: () -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = {
-            ApiClient.cambiarServidor(ipServidor)
-            ambito.launch {
-                SesionLocal.actualizarServidor(ApiClient.servidorActual())
-                comprobarConexion()
-            }
+            val nova = ipServidor.trim().trimEnd('/') + "/"
+            if (nova != ApiClient.servidorActual()) {
+                // Nunca reenviar credenciais a un servidor diferente.
+                ApiClient.cambiarServidor(nova)
+                onPecharSesion()
+            } else ambito.launch { comprobarConexion() }
         }) {
             Text("Gardar")
         }

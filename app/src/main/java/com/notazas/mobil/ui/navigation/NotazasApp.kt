@@ -70,15 +70,25 @@ fun NotazasApp() {
         comprobando = false
     }
 
-    remember {
-        ApiClient.onSesionCaducada = {
-            ambito.launch {
-                ApiClient.definirToken(null)
+    fun sair() {
+        comprobando = true
+        ApiClient.definirToken(null)
+        sesionActiva = null
+        sesionGardada = null
+        ambito.launch {
+            try {
                 SesionLocal.limpar()
-                sesionActiva = null
-                sesionGardada = null
+            } finally {
+                comprobando = false
             }
         }
+    }
+
+    DisposableEffect(Unit) {
+        ApiClient.onSesionCaducada = { caducado ->
+            ambito.launch { if (ApiClient.tokenVixente(caducado)) sair() }
+        }
+        onDispose { ApiClient.onSesionCaducada = null }
     }
 
     when {
@@ -91,12 +101,7 @@ fun NotazasApp() {
         sesionActiva != null -> {
             PantallaPrincipal(
                 usuario = sesionActiva!!.second,
-                onPecharSesion = {
-                    ApiClient.definirToken(null)
-                    sesionActiva = null
-                    sesionGardada = null
-                    ambito.launch { SesionLocal.limpar() }
-                }
+                onPecharSesion = { sair() }
             )
         }
 
@@ -104,13 +109,16 @@ fun NotazasApp() {
             DesbloqueoScreen(
                 sesionGardada = sesionGardada!!,
                 onDesbloqueado = {
-                    ApiClient.definirToken(sesionGardada!!.token)
-                    sesionActiva = sesionGardada!!.token to sesionGardada!!.usuario
+                    val anterior = sesionGardada
+                    ambito.launch {
+                        val actual = SesionLocal.cargar()
+                        if (actual != null && actual.mesma(anterior) && sesionGardada == anterior) {
+                            ApiClient.definirToken(actual.token)
+                            sesionActiva = actual.token to actual.usuario
+                        }
+                    }
                 },
-                onUsarOutraConta = {
-                    sesionGardada = null
-                    ambito.launch { SesionLocal.limpar() }
-                }
+                onUsarOutraConta = { sair() }
             )
         }
 

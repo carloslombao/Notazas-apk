@@ -120,7 +120,7 @@ suspend fun prepararParaForaDoColexio(contexto: Context): ResultadoPreparacion {
         // Ao arrincar, a UI pode non ter restaurado aínda a URL e o token.
         val api = ApiClient.paraFotos(sesion)
         val asignacions = api.verCacheAsignacions()
-        check(sesion == SesionLocal.cargar())
+        check(sesion.mesma(SesionLocal.cargar()))
         var fallos = 0
         for (entrada in asignacions) {
             try {
@@ -134,7 +134,7 @@ suspend fun prepararParaForaDoColexio(contexto: Context): ResultadoPreparacion {
         val centro = api.verCacheCentro()
         CacheOffline.gardarCentro(contexto, centro, sesion.contaFotos)
         CacheOffline.gardarAspectos(contexto, api.listarAspectosActitude(), sesion.contaFotos)
-        if (sesion == SesionLocal.cargar()) {
+        if (sesion.mesma(SesionLocal.cargar())) {
             withContext(Dispatchers.IO) {
                 try {
                     AlmacenFotos(contexto.applicationContext, sesion.contaFotos)
@@ -197,7 +197,7 @@ private suspend fun recuperarDeBox(c: Context, conta: String, soSeBaleiro: Boole
 internal suspend fun recuperarMateriasBox(c: Context, sesion: SesionGardada, acceso: CredenciaisRemotasGardadas,
     centro: CentroFotos, descargar: suspend (String) -> SnapshotAsignacion?) {
     val conta = sesion.contaFotos
-    if (acceso.contaFotos != conta || SesionLocal.cargar() != sesion) return
+    if (acceso.contaFotos != conta || !sesion.mesma(SesionLocal.cargar())) return
     val usuario = acceso.nextcloudPersoal?.usuario ?: return
     val propias = centro.propias(sesion, acceso) ?: return
     if (propias.isEmpty()) return
@@ -212,7 +212,7 @@ internal suspend fun recuperarMateriasBox(c: Context, sesion: SesionGardada, acc
                     val a = lista.single()
                     val s = descargar(ruta) ?: return@async
                     if (!a.corresponde(s) || s.profesor_email.isNullOrBlank() ||
-                        !s.profesor_email.equals(a.profesor_email, true) || SesionLocal.cargar() != sesion) return@async
+                        !s.profesor_email.equals(a.profesor_email, true) || !sesion.mesma(SesionLocal.cargar())) return@async
                     CacheOffline.engadirDeBox(c, conta, ruta, s)
                 } catch (e: CancellationException) {
                     throw e

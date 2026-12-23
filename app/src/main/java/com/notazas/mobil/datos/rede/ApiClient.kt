@@ -4,7 +4,7 @@ import com.notazas.mobil.datos.local.SesionGardada
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
+import com.notazas.mobil.datos.local.SesionLocal
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.concurrent.TimeUnit
@@ -26,14 +26,16 @@ object ConfiguracionServidor {
 
 object ApiClient {
 
-    private var baseUrlActual: String = ConfiguracionServidor.URL_POR_DEFECTO_EMULADOR
-    private var tokenActual: String? = null
+    private val renovacion = RenovacionMobil()
+    @Volatile private var baseUrlActual: String = ConfiguracionServidor.URL_POR_DEFECTO_EMULADOR
+    @Volatile private var tokenActual: String? = null
     private var retrofitCacheado: Retrofit? = null
 
     /** Cambia o servidor de destino (ex. dende Login/Axustes). */
-    fun cambiarServidor(novaBaseUrl: String) {
+    @Synchronized fun cambiarServidor(novaBaseUrl: String) {
         val normalizada = if (novaBaseUrl.endsWith("/")) novaBaseUrl else "$novaBaseUrl/"
         if (normalizada != baseUrlActual) {
+            tokenActual = null
             baseUrlActual = normalizada
             retrofitCacheado = null
         }
@@ -62,7 +64,7 @@ object ApiClient {
 
     /** Garda o token JWT tras un login correcto (ou o borra ao pechar
      * sesión). Engádese automaticamente a todas as chamadas seguintes. */
-    fun definirToken(token: String?) {
+    @Synchronized fun definirToken(token: String?) {
         tokenActual = token
     }
 
@@ -74,12 +76,13 @@ object ApiClient {
     /** Chámase automaticamente cando o servidor rexeita o token
      * (401 — normalmente caducado). Configúrao NotazasApp para volver
      * ao Login e borrar a sesión gardada. */
-    var onSesionCaducada: (() -> Unit)? = null
+    @Volatile var onSesionCaducada: ((String) -> Unit)? = null
+    fun tokenVixente(token: String) = tokenActual == token
 
     val servizo: NotazasApiService
         get() = obterRetrofit().create(NotazasApiService::class.java)
 
-    private fun obterRetrofit(): Retrofit {
+    @Synchronized private fun obterRetrofit(): Retrofit {
         return retrofitCacheado ?: construirRetrofit().also { retrofitCacheado = it }
     }
 
@@ -89,14 +92,16 @@ object ApiClient {
         construirRetrofit(sesion).create(NotazasApiService::class.java)
 
     private fun construirRetrofit(sesion: SesionGardada? = null): Retrofit {
+        val base = sesion?.servidor ?: baseUrlActual
         val json = Json { ignoreUnknownKeys = true }
 
-        val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BASIC
-        }
         val autenticacion = okhttp3.Interceptor { chain ->
             val peticionOrixinal = chain.request()
-            val token = sesion?.token ?: tokenActual
+            val token = if (sesion != null) {
+                val actual = SesionLocal.ler()
+                if (actual == null || !sesion.mesma(actual)) throw java.io.IOException("A sesión cambiou")
+                actual.token
+            } else tokenActual?.takeIf { base == baseUrlActual }
             val peticion = if (token != null) {
                 peticionOrixinal.newBuilder()
                     .addHeader("Authorization", "Bearer $token")
@@ -116,21 +121,34 @@ object ApiClient {
                 chain
             }
             val resposta = cadea.proceed(peticion)
-            if (resposta.code == 401 && sesion == null) {
-                onSesionCaducada?.invoke()
+            if (resposta.code != 401 || token == null) return@Interceptor resposta
+            val novo = try {
+                renovacion.renovar(base, token, sesion)
+            } catch (e: java.io.IOException) {
+                resposta.close()
+                throw e // Un corte da rede nunca borra a sesión gardada.
             }
-            resposta
+            if (novo == null) {
+                if (sesion == null && tokenVixente(token)) onSesionCaducada?.invoke(token)
+                return@Interceptor resposta
+            }
+            synchronized(this) {
+                if (tokenActual == token && baseUrlActual == base) tokenActual = novo
+            }
+            resposta.close()
+            val url = if (peticion.url.queryParameter("t") == token)
+                peticion.url.newBuilder().setQueryParameter("t", novo).build() else peticion.url
+            cadea.proceed(peticion.newBuilder().url(url).header("Authorization", "Bearer $novo").build())
         }
         val client = OkHttpClient.Builder()
             .retryOnConnectionFailure(sesion == null)
             .addInterceptor(autenticacion)
-            .addInterceptor(logging)
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
 
         return Retrofit.Builder()
-            .baseUrl(sesion?.servidor ?: baseUrlActual)
+            .baseUrl(base)
             .client(client)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()

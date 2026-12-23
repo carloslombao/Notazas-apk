@@ -81,16 +81,20 @@ class LoginViewModel : ViewModel() {
         estado = estado.copy(entrando = true, erro = null)
         viewModelScope.launch {
             try {
+                val servidor = ApiClient.servidorActual()
+                val chave = com.notazas.mobil.datos.local.ChaveMobil.publica()
                 val resposta = ApiClient.servizo.login(
-                    LoginRequest(usuario_id = usuario.id, contrasinal = estado.contrasinal)
+                    LoginRequest(usuario_id = usuario.id, contrasinal = estado.contrasinal, chave_mobil = chave)
                 )
-                SesionLocal.gardar(resposta.access_token, resposta.usuario, ApiClient.servidorActual())
+                check(servidor == ApiClient.servidorActual() && resposta.usuario.id == usuario.id)
+                SesionLocal.gardar(resposta.access_token, resposta.usuario, servidor, resposta.dispositivo)
                 estado = estado.copy(
                     entrando = false,
                     sesionIniciada = resposta.access_token to resposta.usuario
                 )
             } catch (e: Exception) {
-                estado = estado.copy(entrando = false, erro = "Usuario ou contrasinal incorrecto")
+                estado = estado.copy(entrando = false, erro = if (e is retrofit2.HttpException && e.code() == 401)
+                    "Usuario ou contrasinal incorrecto" else "Non se puido iniciar a sesión. Comproba a conexión e téntao de novo.")
             }
         }
     }

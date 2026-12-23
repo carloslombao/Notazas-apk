@@ -14,7 +14,10 @@ private const val TAG = "SesionLocal"
 private const val FICHEIRO_PREFS = "sesion_notazas_cifrada"
 private const val FICHEIRO_PREFS_VELLO = "sesion_notazas" // sen cifrar — só para a migración
 
-data class SesionGardada(val token: String, val usuario: UsuarioSelector, val servidor: String)
+data class SesionGardada(val token: String, val usuario: UsuarioSelector, val servidor: String, val dispositivo: String? = null) {
+    fun mesma(outra: SesionGardada?) = outra != null && usuario.id == outra.usuario.id &&
+        servidor == outra.servidor && if (dispositivo == null) token == outra.token else dispositivo == outra.dispositivo
+}
 
 /**
  * Sesión persistida no móbil: para que non haxa que iniciar sesión
@@ -43,6 +46,7 @@ object SesionLocal {
     }
 
     private object Claves {
+        const val DISPOSITIVO = "dispositivo"
         const val TOKEN = "token"
         const val USUARIO_ID = "usuario_id"
         const val USUARIO_NOME = "usuario_nome"
@@ -52,11 +56,12 @@ object SesionLocal {
         const val SERVIDOR = "servidor"
     }
 
-    private fun prefs(): SharedPreferences {
+    private fun prefs() = preferencias
+    private val preferencias: SharedPreferences by lazy {
         val masterKey = MasterKey.Builder(appContext)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
-        return EncryptedSharedPreferences.create(
+        EncryptedSharedPreferences.create(
             appContext,
             FICHEIRO_PREFS,
             masterKey,
@@ -92,8 +97,9 @@ object SesionLocal {
         Log.d(TAG, "migrarDendeVelloSeFaiFalta(): sesión migrada ao almacenamento cifrado, commit=$ok")
     }
 
-    suspend fun gardar(token: String, usuario: UsuarioSelector, servidor: String) = withContext(Dispatchers.IO) {
+    suspend fun gardar(token: String, usuario: UsuarioSelector, servidor: String, dispositivo: String? = null) = withContext(Dispatchers.IO) {
         val ok = prefs().edit()
+            .putString(Claves.DISPOSITIVO, dispositivo)
             .putString(Claves.TOKEN, token)
             .putInt(Claves.USUARIO_ID, usuario.id)
             .putString(Claves.USUARIO_NOME, usuario.nome)
@@ -108,31 +114,38 @@ object SesionLocal {
 
     suspend fun limpar() = withContext(Dispatchers.IO) {
         contaSeleccion = null
-        prefs().edit().clear().commit()
+        synchronized(this@SesionLocal) {
+            prefs().edit().clear().commit()
+            runCatching { ChaveMobil.borrar() }
+        }
         Log.d(TAG, "limpar(): sesión borrada")
     }
 
-    suspend fun actualizarServidor(servidor: String) = withContext(Dispatchers.IO) {
-        prefs().edit().putString(Claves.SERVIDOR, servidor).commit()
-        contaSeleccion = cargar()?.contaFotos
+    @Synchronized
+    internal fun actualizarToken(anterior: SesionGardada, novo: String): Boolean {
+        if (ler() != anterior) return false
+        return prefs().edit().putString(Claves.TOKEN, novo).commit()
     }
 
-    suspend fun cargar(): SesionGardada? = withContext(Dispatchers.IO) {
+    suspend fun cargar(): SesionGardada? = withContext(Dispatchers.IO) { ler() }
+
+    @Synchronized
+    internal fun ler(): SesionGardada? {
         migrarDendeVelloSeFaiFalta()
 
         val p = prefs()
         val token = p.getString(Claves.TOKEN, null)
-        Log.d(TAG, "cargar(): token=${token != null}, servidor=${p.getString(Claves.SERVIDOR, null)}")
-        if (token == null) return@withContext null
+        if (token == null) return null
 
-        val id = if (p.contains(Claves.USUARIO_ID)) p.getInt(Claves.USUARIO_ID, -1) else return@withContext null
-        val nome = p.getString(Claves.USUARIO_NOME, null) ?: return@withContext null
-        val apelidos = p.getString(Claves.USUARIO_APELIDOS, null) ?: return@withContext null
-        val rol = p.getString(Claves.USUARIO_ROL, null) ?: return@withContext null
-        val avatarCor = p.getString(Claves.USUARIO_AVATAR_COR, null) ?: return@withContext null
-        val servidor = p.getString(Claves.SERVIDOR, null) ?: return@withContext null
+        val id = if (p.contains(Claves.USUARIO_ID)) p.getInt(Claves.USUARIO_ID, -1) else return null
+        val nome = p.getString(Claves.USUARIO_NOME, null) ?: return null
+        val apelidos = p.getString(Claves.USUARIO_APELIDOS, null) ?: return null
+        val rol = p.getString(Claves.USUARIO_ROL, null) ?: return null
+        val avatarCor = p.getString(Claves.USUARIO_AVATAR_COR, null) ?: return null
+        val servidor = p.getString(Claves.SERVIDOR, null) ?: return null
 
-        SesionGardada(
+        return SesionGardada(
+            dispositivo = p.getString(Claves.DISPOSITIVO, null),
             token = token,
             usuario = UsuarioSelector(id, nome, apelidos, rol, avatarCor),
             servidor = servidor

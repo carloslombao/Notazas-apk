@@ -8,10 +8,12 @@ import com.notazas.mobil.datos.local.SesionLocal
 import com.notazas.mobil.datos.offline.CacheAsignacionEntrada
 import com.notazas.mobil.datos.offline.CacheOffline
 import com.notazas.mobil.datos.offline.FernetCifrado
+import com.notazas.mobil.datos.offline.fusionarSnapshots
 import com.notazas.mobil.datos.offline.SnapshotAlumnoBase
 import com.notazas.mobil.datos.offline.SnapshotAsignacion
 import com.notazas.mobil.datos.offline.SnapshotCentro
 import com.notazas.mobil.datos.offline.SnapshotCurso
+import com.notazas.mobil.datos.offline.SnapshotTrimestre
 import com.notazas.mobil.datos.offline.WebDavClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -140,7 +142,10 @@ internal suspend fun CentroFotos.descargarMaterias(
             val remota = if (ruta == null) null else limite.withPermit {
                 tentarLectura { descargar(ruta) }?.takeIf(a::corresponde)
             }
-            val actual = listOfNotNull(local?.snapshot, remota).maxByOrNull { it.modificado_en }
+            val actual = if (local != null && remota != null) {
+                tentarLectura { fusionarSnapshots(local.snapshot, remota,
+                    maxOf(local.snapshot.modificado_en, remota.modificado_en)) } ?: local.snapshot
+            } else local?.snapshot ?: remota
             val grupo = cursos.singleOrNull { it.nome == a.curso_nome && it.ano_academico == a.ano_academico }
                 ?.grupos?.singleOrNull { it.letra == a.grupo_letra } ?: return@async null
             val listado = grupo.alumnado.filter { it.activo }.map { SnapshotAlumnoBase(it.nome, it.apelidos, qr_uid = it.qr_uid) }
@@ -152,8 +157,20 @@ internal suspend fun CentroFotos.descargarMaterias(
             val id = anterior?.asignacion?.id?.takeIf { it > 0 } ?: -1 - indice
             val entrada = CacheAsignacionEntrada(id, ruta.orEmpty(), materia)
             val nova = catalogoFotos(listOf(entrada), centro).single()
-            if (anterior != null && (actual == null || anterior.modificadoEn > actual.modificado_en)) {
-                nova.copy(traballos = anterior.traballos, idsPorTrimestre = anterior.idsPorTrimestre,
+            if (anterior == null) nova
+            else if (actual == null) nova.copy(traballos = anterior.traballos,
+                idsPorTrimestre = anterior.idsPorTrimestre, modificadoEn = anterior.modificadoEn)
+            else if (anterior.modificadoEn > actual.modificado_en) {
+                // A data global máis nova pode corresponder a unha soa nota.
+                // Incorporar tamén traballos que só existan no outro equipo.
+                val previos = materia.copy(trimestres = anterior.traballos.mapValues {
+                    SnapshotTrimestre(columnas = it.value)
+                }, modificado_en = anterior.modificadoEn)
+                val soColumnas = actual.copy(alumnado = listado, trimestres = actual.trimestres.mapValues {
+                    SnapshotTrimestre(columnas = it.value.columnas)
+                }, xade_final = emptyList())
+                val union = fusionarSnapshots(previos, soColumnas, anterior.modificadoEn)
+                nova.copy(traballos = union.trimestres.mapValues { (_, tr) -> tr.columnas.filter { it.tipo == "traballo" } },
                     modificadoEn = anterior.modificadoEn)
             } else nova
         }
@@ -169,7 +186,7 @@ internal suspend fun catalogoSenServidor(contexto: Context, conta: String): Cata
         CacheOffline.recuperarAnteriores(contexto)
         val cache = CacheOffline.listarAsignacionsCacheadas(contexto).filter { it.contaLocal == conta }
         val doCaderno = CacheOffline.lerCentro(contexto)?.let { catalogoFotos(cache, it.snapshot) }.orEmpty()
-        if (SesionLocal.cargar() != sesion) return@withContext CatalogoCamara(emptyList(), false)
+        if (!sesion.mesma(SesionLocal.cargar())) return@withContext CatalogoCamara(emptyList(), false)
         val local = CatalogoCamara(gardado + doCaderno.filter { nova ->
             nova.alumnos.isNotEmpty() && gardado.none { it.ano == nova.ano &&
                 it.asignacion.materia == nova.asignacion.materia && it.asignacion.grupo == nova.asignacion.grupo }
@@ -191,7 +208,7 @@ internal suspend fun catalogoSenServidor(contexto: Context, conta: String): Cata
                 jsonFotos.decodeFromString<SnapshotAsignacion>(FernetCifrado.descifrar(cifrado, acceso.notazasFieldKey))
             }
         }
-        if (SesionLocal.cargar() != sesion) return@withContext CatalogoCamara(emptyList(), false)
+        if (!sesion.mesma(SesionLocal.cargar())) return@withContext CatalogoCamara(emptyList(), false)
         tentarLectura { almacen.gardarCatalogo(materias) }
         CatalogoCamara(materias, true)
     }

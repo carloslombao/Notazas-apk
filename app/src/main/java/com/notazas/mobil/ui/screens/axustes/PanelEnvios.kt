@@ -16,11 +16,11 @@ internal fun PanelEnvios(actualizar: Boolean) {
         do {
             resumo = EstadoEnvios.resumo(c)
             delay(5000)
-        } while (aberto || resumo?.fotos?.isNotEmpty() == true)
+        } while (aberto || resumo?.fotos?.isNotEmpty() == true || resumo?.traballos?.isNotEmpty() == true)
     }
     resumo?.let { r ->
         TextButton(onClick = { aberto = !aberto }) {
-            Text("${r.notas.size} materias · ${r.fotos.size} fotos pendentes · " + if (aberto) "Ocultar" else "Ver detalle")
+            Text("${r.notas.size} materias · ${r.traballos.size} traballos · ${r.fotos.size} fotos pendentes · " + if (aberto) "Ocultar" else "Ver detalle")
         }
         r.avisos.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
         if (aberto) {
@@ -28,6 +28,8 @@ internal fun PanelEnvios(actualizar: Boolean) {
             r.datas.forEach { Text(it) }
             if (r.notas.isNotEmpty()) Text("Notas e avaliacións", style = MaterialTheme.typography.titleSmall)
             r.notas.forEach { Text(it) }
+            if (r.traballos.isNotEmpty()) Text("Traballos pendentes do servidor", style = MaterialTheme.typography.titleSmall)
+            r.traballos.forEach { Text(it) }
             if (r.fotos.isNotEmpty()) Text("Fotos por enviar ou revisar", style = MaterialTheme.typography.titleSmall)
             r.fotos.groupingBy { it }.eachCount().forEach { (nome, n) -> Text("$nome × $n") }
         }

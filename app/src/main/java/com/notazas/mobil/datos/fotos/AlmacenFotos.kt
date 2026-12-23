@@ -42,6 +42,16 @@ internal class AlmacenFotos(private val contexto: Context, conta: String) {
         }
     }
 
+    fun gardarTraballo(novo: TraballoPendente) {
+        escribir(File(raiz, "${novo.uid}.traballo")) { it.write(Json.encodeToString(novo).toByteArray()) }
+    }
+
+    fun traballos() = raiz.listFiles { f -> f.extension == "traballo" }.orEmpty().sortedBy { it.name }
+
+    fun lerTraballo(f: File): TraballoPendente = cifrado(f).openFileInput().bufferedReader().use {
+        Json.decodeFromString<TraballoPendente>(it.readText())
+    }
+
     fun gardarCatalogo(materias: List<MateriaFotos>) {
         escribir(catalogo) { it.write(Json.encodeToString(materias).toByteArray()) }
     }

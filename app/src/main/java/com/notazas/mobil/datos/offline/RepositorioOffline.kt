@@ -1,6 +1,8 @@
 package com.notazas.mobil.datos.offline
 
 import android.content.Context
+import com.notazas.mobil.datos.fotos.TraballoPendente
+import com.notazas.mobil.datos.fotos.conTraballosNovos
 import android.util.Log
 import com.notazas.mobil.datos.local.CredenciaisRemotas
 import kotlinx.coroutines.Dispatchers
@@ -105,7 +107,8 @@ private suspend fun sincronizarAsignacions(contexto: Context, soPendentes: Boole
  * tanto, 412: volve ler e fusionar, máx. 3 intentos). Se o remoto non
  * se pode ler ou descifrar, ABORTA: non se sobrescribe nunca un ficheiro
  * que non se entende. Devolve o snapshot fusionado que quedou subido. */
-private suspend fun fusionarEnBoxAbalar(cliente: WebDavClient, entrada: CacheAsignacionEntrada, clave: String): SnapshotAsignacion {
+internal suspend fun fusionarEnBoxAbalar(cliente: WebDavClient, entrada: CacheAsignacionEntrada,
+    clave: String, traballos: List<TraballoPendente> = emptyList(), soBaseCentro: Boolean = false): SnapshotAsignacion {
     entrada.snapshot.validarIdentidades()
     repeat(3) {
         val remotoFicheiro = cliente.lerConEtag(entrada.ruta_webdav)
@@ -118,9 +121,16 @@ private suspend fun fusionarEnBoxAbalar(cliente: WebDavClient, entrada: CacheAsi
             } catch (e: Exception) {
                 throw java.io.IOException("Non se puido descifrar/entender o ficheiro de BoxAbalar; non se sobrescribe (${e.message})", e)
             }
+            check(!remotoFicheiro.etag.isNullOrBlank() && !remotoFicheiro.etag.startsWith("W/"))
             check(entrada.snapshot.mesmaMateria(remoto))
-            fusionarSnapshots(entrada.snapshot, remoto)
-        }
+            if (soBaseCentro) {
+                remoto.validarIdentidades()
+                check(!remoto.profesor_email.isNullOrBlank() &&
+                    remoto.profesor_email.equals(entrada.snapshot.profesor_email, true))
+                remoto
+            }
+            else fusionarSnapshots(entrada.snapshot, remoto)
+        }.conTraballosNovos(traballos)
 
         // Nada novo que dicirlle a BoxAbalar (só cambia a marca de hora): non se sube, para non
         // invalidar sen necesidade o ETag que teñen outros dispositivos.
@@ -129,7 +139,6 @@ private suspend fun fusionarEnBoxAbalar(cliente: WebDavClient, entrada: CacheAsi
         val contido = FernetCifrado.cifrar(json.encodeToString(SnapshotAsignacion.serializer(), fusionado), clave)
         val codigo = cliente.escribirSe(entrada.ruta_webdav, contido, remotoFicheiro?.etag)
         if (codigo != 412) return fusionado
-        Log.i(TAG, "BoxAbalar cambiou durante a sincronización (412), reintentando")
     }
     throw java.io.IOException("BoxAbalar seguiu cambiando durante a sincronización (3 intentos); proba de novo")
 }

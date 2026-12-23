@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 internal data class TraballoPendente(
     val asignacionId: Int, val ano: String, val grupo: String, val materia: String,
-    val trimestre: String, val columna: SnapshotColumna
+    val trimestre: String, val columna: SnapshotColumna, val enBox: Boolean = false
 ) {
     val uid get() = checkNotNull(columna.uid)
 

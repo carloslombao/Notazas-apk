@@ -1,6 +1,6 @@
 package com.notazas.mobil.datos.offline
 
-import android.util.Base64
+import java.util.Base64
 import java.nio.ByteBuffer
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -50,7 +50,7 @@ object FernetCifrado {
 
     fun descifrar(tokenFernet: String, pasafrase: String): String {
         val (signingKey, encryptionKey) = claves(pasafrase)
-        val datos = Base64.decode(tokenFernet, Base64.URL_SAFE or Base64.NO_WRAP)
+        val datos = Base64.getUrlDecoder().decode(tokenFernet.trim())
         require(datos.size > 1 + 8 + 16 + 32) { "Token Fernet demasiado curto" }
         require(datos[0] == VERSION_FERNET) { "Versión de Fernet descoñecida" }
 
@@ -84,6 +84,6 @@ object FernetCifrado {
             init(SecretKeySpec(signingKey, "HmacSHA256"))
             doFinal(semHmac)
         }
-        return Base64.encodeToString(semHmac + hmac, Base64.URL_SAFE or Base64.NO_WRAP)
+        return Base64.getUrlEncoder().encodeToString(semHmac + hmac)
     }
 }

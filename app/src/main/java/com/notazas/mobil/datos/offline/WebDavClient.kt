@@ -86,6 +86,7 @@ class WebDavClient(
         val corpo = contido.toRequestBody("application/octet-stream".toMediaType())
         val construtor = Request.Builder().url(urlCompleta(ruta)).header("Authorization", credencial).put(corpo)
         if (etag != null) construtor.header("If-Match", etag)
+        else construtor.header("If-None-Match", "*")
         cliente.newCall(construtor.build()).execute().use { resposta ->
             if (resposta.code != 412 && !resposta.isSuccessful) {
                 throw IOException("BoxAbalar devolveu ${resposta.code} ao gardar '$ruta'")

@@ -9,7 +9,7 @@ import java.text.DateFormat
 import java.util.Date
 
 internal data class ResumoEnvios(val notas: List<String>, val fotos: List<String>,
-    val avisos: List<String>, val datas: List<String>)
+    val avisos: List<String>, val datas: List<String>, val traballos: List<String>)
 
 internal object EstadoEnvios {
     private fun prefs(c: Context, conta: String) = c.getSharedPreferences("envios_$conta", Context.MODE_PRIVATE)
@@ -31,6 +31,12 @@ internal object EstadoEnvios {
             else "${s.curso_nome}${s.grupo_letra} · ${s.materia}"
         }
         val almacen = AlmacenFotos(c, conta)
+        val traballos = almacen.traballos().map { f ->
+            runCatching {
+                val t = almacen.lerTraballo(f)
+                "${t.columna.nome} · " + if (t.enBox) "en BoxAbalar, falta o servidor" else "pendente de sincronizar"
+            }.getOrDefault("Traballo pendente de revisión")
+        }
         val fotos = almacen.pendentes().map { f ->
             runCatching {
                 val d = almacen.lerDatos(f)
@@ -38,9 +44,10 @@ internal object EstadoEnvios {
             }.getOrDefault("Foto ilexible · conservada para revisión")
         }
         val avisos = mutableListOf<String>()
-        val datas = listOf("BoxAbalar", "Servidor", "Fotos").map { tipo ->
+        val datas = listOf("BoxAbalar", "Servidor", "Traballos", "Fotos").map { tipo ->
             val ms = prefs.getLong(tipo, 0)
-            if (tipo != "Fotos" || fotos.isNotEmpty()) prefs.getString("erro_$tipo", null)?.let { avisos.add(it) }
+            if ((tipo != "Fotos" || fotos.isNotEmpty()) && (tipo != "Traballos" || traballos.isNotEmpty()))
+                prefs.getString("erro_$tipo", null)?.let { avisos.add(it) }
             val data = if (ms > 0) DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ms))
                 else "sen confirmación"
             "$tipo · $data"
@@ -49,6 +56,6 @@ internal object EstadoEnvios {
         if (antigo.getStringSet("asignacions_pendentes", emptySet()).orEmpty().any {
                 java.io.File(c.filesDir, "cache_offline/asignacion_$it.json").exists()
             }) avisos.add("Quedan cambios dunha versión anterior. Conecta co servidor coa conta orixinal para verificalos.")
-        if (SesionLocal.cargar()?.contaFotos == conta) ResumoEnvios(notas, fotos, avisos, datas) else null
+        if (SesionLocal.cargar()?.contaFotos == conta) ResumoEnvios(notas, fotos, avisos, datas, traballos) else null
     }
 }

@@ -144,7 +144,7 @@ fun AxustesScreen(usuario: UsuarioSelector, onPecharSesion: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     if (pendentes == 0) {
-                        "Sen cambios pendentes. Sincronizar fusiona nota a nota co que haxa en BoxAbalar (nunca o sobrescribe) e funciona tamén coa wifi do colexio. Notas, Actitude e Destrezas gardan primeiro no móbil."
+                        "Sen notas pendentes no caderno. Os novos traballos envíanse automaticamente a BoxAbalar. Podes consultar os envíos no detalle."
                     } else if (pendentes == 1) {
                         "1 materia ten cambios sen subir aínda."
                     } else {

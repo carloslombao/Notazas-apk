@@ -239,7 +239,7 @@ fun SubirTraballosScreen(
                         estado.desdeBox -> "QR de BoxAbalar"
                         else -> "Copia local"
                     },
-                    "Pendentes de envío: ${viewModel.pendentes}"
+                    "Pendentes do servidor: ${viewModel.pendentes}"
                 ).joinToString(" · "),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodyMedium
@@ -394,7 +394,7 @@ private fun PasoTraballo(
                         Spacer(Modifier.width(8.dp))
                         Text("Novo traballo")
                     }
-                    if (estado.senServidor) Text("Gárdase no móbil e enviarase ao conectar co servidor.",
+                    if (estado.senServidor) Text("Gárdase no móbil. Enviarase a BoxAbalar con internet e ao servidor ao conectar co colexio.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 when {

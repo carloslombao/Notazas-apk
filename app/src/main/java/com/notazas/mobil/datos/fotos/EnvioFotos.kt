@@ -96,6 +96,7 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         exclusividade.withLock {
             SesionLocal.iniciar(applicationContext)
+            com.notazas.mobil.datos.local.CredenciaisRemotas.iniciar(applicationContext)
             val conta = SesionLocal.cargar()?.contaFotos
             suspend fun aviso(texto: String) = EstadoEnvios.rexistrar(applicationContext, conta, "Fotos", texto)
             try {
@@ -104,7 +105,7 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
                 throw e
             } catch (e: HttpException) {
                 aviso(if (e.code() == 401) "Volve iniciar sesión para enviar fotos." else "O servidor non confirmou o envío das fotos.")
-                if (e.code() == 401) Result.success() else reintentar()
+                if (e.code() == 401 && conta != null && AlmacenFotos(applicationContext, conta).traballos().isEmpty()) Result.success() else reintentar()
             } catch (_: Exception) {
                 aviso("Datos gardados no móbil. Reintentarase o envío.")
                 reintentar()
@@ -127,6 +128,15 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
         val traballos = almacen.traballos()
         if (fotos.isEmpty() && notas.isEmpty() && traballos.isEmpty()) return Result.success()
 
+        if (traballos.isNotEmpty()) {
+            try {
+                enviarTraballosBox(applicationContext, sesion, almacen, traballos)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                EstadoEnvios.rexistrar(applicationContext, sesion.contaFotos, "Traballos",
+                    "Non se confirmou o envío a BoxAbalar. Tentarase tamén polo servidor.")
+            }
+        }
         val api = ApiClient.paraFotos(sesion)
         var materias = actualizarCatalogo(api, almacen)
         val trimestres = api.listarTrimestres()

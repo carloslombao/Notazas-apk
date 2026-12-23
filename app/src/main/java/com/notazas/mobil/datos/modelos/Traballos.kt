@@ -24,7 +24,9 @@ data class ColumnaOut(
     val pct_listening: Double? = null,
     val pct_reading: Double? = null,
     val pct_speaking: Double? = null,
-    val palabras: List<PalabraOut> = emptyList()
+    val palabras: List<PalabraOut> = emptyList(),
+    val rubrica: Rubrica? = null,
+    val uid: String? = null
 )
 
 /** Corpo de POST /gradebook/{asignacionId}/columnas. Para un traballo
@@ -42,7 +44,8 @@ data class ColumnaCreate(
     val palabras: List<String>? = null,
     val pct_listening: Double? = null,
     val pct_reading: Double? = null,
-    val pct_speaking: Double? = null
+    val pct_speaking: Double? = null,
+    val rubrica: Rubrica? = null
 )
 
 @Serializable

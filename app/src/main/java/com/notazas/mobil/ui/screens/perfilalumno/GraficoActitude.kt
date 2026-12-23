@@ -131,6 +131,7 @@ fun GraficoActitude(
             }
             LendaItem(cor = COR_PROMEDIO, etiqueta = "Promedio", liña = true)
         }
+        DianaActitude(aspectosOrdenados, semanas)
     }
 }
 

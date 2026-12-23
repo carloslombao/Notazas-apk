@@ -160,6 +160,15 @@ fun SubirTraballosScreen(
     }
     BackHandler(onBack = atras)
     LaunchedEffect(viewModel) { viewModel.observarPendentes() }
+    viewModel.conflito?.let { nota ->
+        AlertDialog(
+            onDismissRequest = { viewModel.resolverNota(null) },
+            title = { Text("Hai unha nota máis recente no caderno") },
+            text = { Text("${nota.datos.alumno} · ${nota.datos.traballo}\nNota da cámara · ${nota.rubrica.nota(nota.estrelas)} / 10\nQue valoración queres conservar?") },
+            confirmButton = { TextButton(onClick = { viewModel.resolverNota(false) }) { Text("Manter a do caderno") } },
+            dismissButton = { TextButton(onClick = { viewModel.resolverNota(true) }) { Text("Usar a da cámara") } }
+        )
+    }
     viewModel.revision?.let { foto ->
         AlertDialog(
             onDismissRequest = { viewModel.resolverRevision(null) },
@@ -185,7 +194,9 @@ fun SubirTraballosScreen(
     }
     viewModel.camara?.let {
         CamaraTraballos(it, viewModel.pendentes, viewModel.gardandoFoto, viewModel.avisoFoto,
-            viewModel.feitos, viewModel.ultima, viewModel.local, viewModel::gardarFoto, viewModel::erroCamara, viewModel::pecharCamara)
+            viewModel.feitos, viewModel.ultima, viewModel.local, viewModel::gardarFoto, viewModel::erroCamara, viewModel::pecharCamara,
+            estado.columnaSeleccionada?.rubrica, viewModel.adicionais, viewModel.valoracions,
+            viewModel::aplicarFoto)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -228,13 +239,16 @@ fun SubirTraballosScreen(
                         estado.desdeBox -> "QR de BoxAbalar"
                         else -> "Copia local"
                     },
-                    "Fotos pendentes de envío: ${viewModel.pendentes}"
+                    "Pendentes de envío: ${viewModel.pendentes}"
                 ).joinToString(" · "),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodyMedium
             )
         }
 
+        if (estado.paso == PasoTraballos.TRABALLO && viewModel.haiConflitos) {
+            TextButton(onClick = viewModel::revisarNota) { Text("Revisar valoracións en conflito") }
+        }
         if (estado.paso == PasoTraballos.TRABALLO && viewModel.paraRevisar > 0) {
             TextButton(onClick = viewModel::revisarFoto, enabled = !viewModel.resolvendo) {
                 Text("Revisar envíos sen confirmar (${viewModel.paraRevisar})")
@@ -830,12 +844,14 @@ private fun NovoTraballoSheet(
     subtitulo: String,
     gardando: Boolean,
     erro: String?,
-    onCrear: (nome: String, data: String?) -> Unit,
+    onCrear: (nome: String, data: String?, rubrica: com.notazas.mobil.datos.modelos.Rubrica?) -> Unit,
     onPechar: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val estadoSheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var nome by rememberSaveable { mutableStateOf("") }
+    var rubrica by remember { mutableStateOf<com.notazas.mobil.datos.modelos.Rubrica?>(null) }
+    var valida by remember { mutableStateOf(false) }
     // Data en milisegundos UTC (é o que devolve o DatePicker); null = sen data.
     var dataMillis by rememberSaveable { mutableStateOf<Long?>(null) }
     var mostrarCalendario by remember { mutableStateOf(false) }
@@ -867,6 +883,8 @@ private fun NovoTraballoSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            EditorRubrica { modelo, ok -> rubrica = modelo; valida = ok }
 
             // Campo que abre o calendario. enabled = false evita o teclado
             // e deixa que o clic chegue ao .clickable do pai.
@@ -908,8 +926,8 @@ private fun NovoTraballoSheet(
                     modifier = Modifier.weight(1f).height(48.dp)
                 ) { Text("Cancelar") }
                 Button(
-                    onClick = { onCrear(nome, data?.toString()) },
-                    enabled = !gardando,
+                    onClick = { onCrear(nome, data?.toString(), rubrica) },
+                    enabled = !gardando && valida,
                     modifier = Modifier.weight(1f).height(48.dp)
                 ) { Text(if (gardando) "Creando…" else "Crear") }
             }

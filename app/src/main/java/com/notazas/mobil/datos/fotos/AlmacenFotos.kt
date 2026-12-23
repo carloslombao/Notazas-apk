@@ -53,6 +53,43 @@ internal class AlmacenFotos(private val contexto: Context, conta: String) {
         }
     }
 
+    // A nota pode chegar despois de que o servidor xa confirmase a imaxe.
+    // Mantela nunha cola cifrada propia, sen volver enviar a foto.
+    fun avaliacions() = raiz.listFiles { f -> f.extension == "avaliacion" }.orEmpty().toList()
+
+    private fun destinoNota(datos: DatosFoto) = File(raiz, UUID.nameUUIDFromBytes(
+        ("${resumo(datos).name}|${datos.qr}").toByteArray()).toString() + ".avaliacion")
+
+    fun gardarNota(nota: AvaliacionFoto) = synchronized(AlmacenFotos::class.java) {
+        val f = destinoNota(nota.datos)
+        escribir(f) { it.write(Json.encodeToString(nota).toByteArray()) }
+        marca(f).delete()
+        Unit
+    }
+
+    fun marcarConflito(f: File, nota: AvaliacionFoto) = synchronized(AlmacenFotos::class.java) {
+        if (f.exists() && lerNota(f) == nota) marcarParaRevisar(f)
+    }
+
+    fun resolverConflito(nota: AvaliacionFoto, usarLocal: Boolean) = synchronized(AlmacenFotos::class.java) {
+        val f = destinoNota(nota.datos)
+        check(precisaRevision(f) && lerNota(f) == nota)
+        if (usarLocal) gardarNota(nota.copy(instante = com.notazas.mobil.datos.offline.horaIsoUtcEstiloPython()))
+        else confirmarNota(f, nota)
+    }
+
+    fun lerNota(f: File): AvaliacionFoto = cifrado(f).openFileInput().bufferedReader().use {
+        Json.decodeFromString<AvaliacionFoto>(it.readText())
+    }
+
+    fun confirmarNota(f: File, nota: AvaliacionFoto) = synchronized(AlmacenFotos::class.java) {
+        if (f.exists() && lerNota(f) == nota) {
+            check(f.delete())
+            marca(f).delete()
+        }
+        Unit
+    }
+
     fun pendentes(): List<File> = raiz.listFiles { f -> f.extension == "foto" }
         .orEmpty().sortedBy { it.lastModified() }
 
@@ -77,6 +114,7 @@ internal class AlmacenFotos(private val contexto: Context, conta: String) {
     }
 
     fun gardar(datos: DatosFoto, jpeg: ByteArray, destino: File = File(raiz, "${UUID.randomUUID()}.foto")): File {
+        require(jpeg.isNotEmpty())
         escribir(destino) {
             val fluxo = DataOutputStream(it)
             fluxo.writeUTF(Json.encodeToString(datos))
@@ -107,7 +145,12 @@ internal class AlmacenFotos(private val contexto: Context, conta: String) {
         val modelo = destino.metadatos(destino.alumnos.keys.first())
         if (remotas != null) anotar(modelo, remotas)
         val locais = pendentes().mapNotNull { f ->
-            runCatching { lerDatos(f) }.getOrNull()?.takeIf { it.doTraballo(destino) }?.qr
+            runCatching {
+                DataInputStream(cifrado(f).openFileInput()).use { fluxo ->
+                    val foto = Json.decodeFromString<DatosFoto>(fluxo.readUTF())
+                    foto.qr.takeIf { foto.doTraballo(destino) && fluxo.read() != -1 }
+                }
+            }.getOrNull()
         }
         return (enviadas(modelo) + locais).intersect(destino.alumnos.keys)
     }

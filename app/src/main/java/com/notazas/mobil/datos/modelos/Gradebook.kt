@@ -56,7 +56,8 @@ data class FilaAlumnoGradebook(
     val notas: Map<String, Double?> = emptyMap(),
     // Chave = id da columna de exame (como texto).
     val recuperacions: Map<String, RecuperacionInfo> = emptyMap(),
-    val qr_uid: String? = null
+    val qr_uid: String? = null,
+    val estrelas: Map<String, List<Int>> = emptyMap()
 )
 
 @Serializable

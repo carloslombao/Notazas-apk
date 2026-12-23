@@ -1,6 +1,7 @@
 package com.notazas.mobil.ui.screens.probas
 
 import android.app.Application
+import com.notazas.mobil.datos.modelos.Rubrica
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -255,7 +256,7 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** `data` en formato AAAA-MM-DD ou null (opcional, como na web). */
-    fun crearTraballo(nome: String, data: String?) {
+    fun crearTraballo(nome: String, data: String?, rubrica: Rubrica?) {
         val asignacion = estado.asignacionSeleccionada ?: return
         val trimestre = estado.trimestreSeleccionado ?: return
         if (nome.isBlank()) {
@@ -268,7 +269,7 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val nova = ApiClient.servizo.crearColumna(
                     asignacion.id,
-                    ColumnaCreate(trimestre_id = trimestre.id, tipo = "traballo", nome = nome.trim(), data = data)
+                    ColumnaCreate(trimestre_id = trimestre.id, tipo = "traballo", nome = nome.trim(), data = data, rubrica = rubrica)
                 )
                 estado = estado.copy(mostrarNovo = false, gardandoNovo = false)
                 recargarColumnas(columnaASeleccionar = nova.id)
@@ -294,22 +295,22 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
     internal var local by mutableStateOf(true)
         private set
 
-    private fun contar(destino: DestinoFoto) {
-        viewModelScope.launch {
-            val remotas = destino.columnaId?.takeIf { !estado.senServidor && it > 0 }?.let {
+    // Finalizar o reconto inicial antes de activar o lector. Non hai respostas
+    // de cobertura tardías que poidan modificar o contador durante o varrido.
+    private suspend fun prepararReconto(destino: DestinoFoto) {
+        val remotas = destino.columnaId?.takeIf { !estado.senServidor && it > 0 }?.let {
+            kotlinx.coroutines.withTimeoutOrNull(4500) {
                 try { ApiClient.servizo.cobertura(it).toSet() }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
             }
-            if (camara !== destino || SesionLocal.cargar()?.contaFotos != destino.conta) return@launch
-            val lista = withContext(Dispatchers.IO) {
-                runCatching { AlmacenFotos(getApplication(), destino.conta).cobertura(destino, remotas) }.getOrNull()
-            }
-            if (camara === destino && lista != null) {
-                feitos = feitos + lista
-                local = remotas == null
-            }
         }
+        val gardadas = withContext(Dispatchers.IO) {
+            AlmacenFotos(getApplication(), destino.conta).cobertura(destino, remotas)
+        }
+        check(SesionLocal.cargar()?.contaFotos == destino.conta)
+        feitos = gardadas
+        local = remotas == null
     }
 
     fun abrirCamara() {
@@ -344,13 +345,28 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                 local = true
                 ultima = null
                 avisoFoto = null
-                camara = if (estado.senServidor) {
+                val destino = if (estado.senServidor) {
                     datos.destinoLocal(conta, trimestre.nome, traballo.id)
                 } else {
-                    val uid = datos.traballos[trimestre.nome]?.singleOrNull { it.nome == traballo.nome }?.uid
+                    val uid = traballo.uid ?: datos.traballos[trimestre.nome]?.singleOrNull { it.nome == traballo.nome }?.uid
                     DestinoFoto(conta, datos, trimestre.nome, traballo.nome, traballo.id, uid)
                 }
-                camara?.let(::contar)
+                val iniciais = estado.alumnos.mapNotNull { fila ->
+                    val qr = fila.qr_uid ?: return@mapNotNull null
+                    fila.estrelas[traballo.id.toString()]?.let { qr to it }
+                }.toMap()
+                valoracions = iniciais + withContext(Dispatchers.IO) {
+                    almacen.avaliacions().mapNotNull { f ->
+                        val nota = runCatching { almacen.lerNota(f) }.getOrNull()
+                        if (nota != null && nota.datos.doTraballo(destino) &&
+                            nota.rubrica == traballo.rubrica && nota.rubrica.nota(nota.estrelas) != null
+                        ) nota.datos.qr to nota.estrelas else null
+                    }.toMap()
+                }
+                adicionais = emptySet()
+                prepararReconto(destino)
+                check(estado.columnaSeleccionada == traballo && sesion == SesionLocal.cargar())
+                camara = destino
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -392,7 +408,8 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (foto == null) avisoFoto = "QR distinto ou ilexible. Repite a foto."
                 else {
-                    feitos = feitos + uid
+                    feitos = feitos.conFotoGardada(destino, foto.datos)
+                    adicionais = emptySet()
                     ultima = foto
                     avisoFoto = when {
                         anterior == null -> "Gardada · ${foto.datos.alumno}"
@@ -407,6 +424,101 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 gardandoFoto = false
             }
+        }
+    }
+
+    internal var adicionais by mutableStateOf(emptySet<String>())
+        private set
+    internal var valoracions by mutableStateOf<Map<String, List<Int>>>(emptyMap())
+        private set
+
+    // A revisión queda ancorada á foto gardada, nunca ao QR do seguinte fotograma.
+    internal fun aplicarFoto(foto: RevisionFoto, alumnado: Set<String>, estrelas: List<Int>?, feito: () -> Unit) {
+        val destino = camara ?: return
+        if (gardandoFoto || foto !== ultima || !foto.datos.doTraballo(destino)) return
+        val modelo = estado.columnaSeleccionada?.rubrica
+        if (estrelas != null && modelo?.nota(estrelas) == null) return
+        val novos = alumnado - adicionais - foto.datos.qr
+        if (novos.any { it !in destino.alumnos }) return
+        gardandoFoto = true
+        avisoFoto = null
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val almacen = AlmacenFotos(app, destino.conta)
+            try {
+                for (qr in novos) {
+                    val datos = destino.metadatos(qr)
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        check(SesionLocal.cargar()?.contaFotos == destino.conta)
+                        EnvioFotos.gardarCaptura(almacen, datos, foto.jpeg, null)
+                    }
+                    adicionais = adicionais + qr
+                    feitos = feitos.conFotoGardada(destino, datos)
+                }
+                if (estrelas != null && modelo != null) {
+                    val nota = AvaliacionFoto(foto.datos, modelo, estrelas,
+                        com.notazas.mobil.datos.offline.horaIsoUtcEstiloPython())
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        check(SesionLocal.cargar()?.contaFotos == destino.conta)
+                        almacen.gardarNota(nota)
+                    }
+                    valoracions = valoracions + (foto.datos.qr to estrelas)
+                    // Conservar as estrelas ao pechar e volver abrir a cámara tras o envío.
+                    val clave = destino.columnaId?.toString()
+                    if (clave != null && !estado.senServidor) {
+                        estado = estado.copy(alumnos = estado.alumnos.map { fila ->
+                            if (fila.qr_uid == foto.datos.qr) fila.copy(estrelas = fila.estrelas + (clave to estrelas))
+                            else fila
+                        })
+                    }
+                }
+                avisoFoto = if (estrelas != null) "Rúbrica gardada · ${foto.datos.alumno}" else "Foto compartida"
+                feito()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { avisoFoto = "Non se completou o gardado. Revisa as seleccións e reintenta." }
+            finally {
+                gardandoFoto = false
+                runCatching { EnvioFotos.programar(app) }
+            }
+        }
+    }
+
+    internal var conflito by mutableStateOf<AvaliacionFoto?>(null)
+        private set
+    var haiConflitos by mutableStateOf(false)
+        private set
+
+    fun revisarNota() {
+        if (resolvendo) return
+        val almacen = AlmacenFotos(getApplication(), conta)
+        viewModelScope.launch {
+            try {
+                conflito = withContext(Dispatchers.IO) {
+                    almacen.avaliacions().firstOrNull(almacen::precisaRevision)?.let(almacen::lerNota)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { estado = estado.copy(erro = "Non se puido ler a valoración.") }
+        }
+    }
+
+    fun resolverNota(usarLocal: Boolean?) {
+        val nota = conflito ?: return
+        if (resolvendo) return
+        conflito = null
+        if (usarLocal == null) return
+        resolvendo = true
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                withContext(Dispatchers.IO) {
+                    check(SesionLocal.cargar()?.contaFotos == conta)
+                    AlmacenFotos(app, conta).resolverConflito(nota, usarLocal)
+                    if (usarLocal) EnvioFotos.programar(app)
+                }
+                if (!usarLocal && !estado.senServidor) recargarColumnas(estado.columnaSeleccionadaId)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { estado = estado.copy(erro = "Volve revisar a valoración pendente.") }
+            finally { resolvendo = false }
         }
     }
 
@@ -456,12 +568,15 @@ class SubirTraballosViewModel(app: Application) : AndroidViewModel(app) {
         while (true) {
             if (conta.isNotEmpty()) {
                 val almacen = AlmacenFotos(getApplication(), conta)
-                val (total, revisar) = withContext(Dispatchers.IO) {
+                val (total, revisar, conflitos) = withContext(Dispatchers.IO) {
                     val ficheiros = almacen.pendentes()
-                    ficheiros.size to ficheiros.count(almacen::precisaRevision)
+                    val notas = almacen.avaliacions()
+                    Triple(ficheiros.size + notas.size, ficheiros.count(almacen::precisaRevision),
+                        notas.any(almacen::precisaRevision))
                 }
                 pendentes = total
                 paraRevisar = revisar
+                haiConflitos = conflitos
             }
             delay(1000)
         }

@@ -123,19 +123,21 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
         val sesion = SesionLocal.cargar() ?: return Result.success()
         val almacen = AlmacenFotos(applicationContext, sesion.contaFotos)
         val fotos = almacen.pendentes().filterNot { almacen.precisaRevision(it) }
-        if (fotos.isEmpty()) return Result.success()
+        val notas = almacen.avaliacions().filterNot(almacen::precisaRevision)
+        if (fotos.isEmpty() && notas.isEmpty()) return Result.success()
 
         val api = ApiClient.paraFotos(sesion)
         val materias = actualizarCatalogo(api, almacen)
         val trimestres = api.listarTrimestres()
         val cadernos = mutableMapOf<Pair<Int, Int>, GradebookTrimestreOut>()
         var revisar = false
-        for (ficheiro in fotos) {
+        for (ficheiro in fotos + notas) {
             currentCoroutineContext().ensureActive()
             if (SesionLocal.cargar() != sesion) return Result.success()
             try {
+                val avaliacion = if (ficheiro.extension == "avaliacion") almacen.lerNota(ficheiro) else null
                 val (datos, jpeg) = try {
-                    almacen.ler(ficheiro)
+                    if (avaliacion == null) almacen.ler(ficheiro) else avaliacion.datos to byteArrayOf()
                 } catch (_: java.io.IOException) {
                     revisar = true
                     continue
@@ -150,7 +152,25 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
                 val columna = checkNotNull(datos.resolverColumna(materia, caderno.columnas))
                 val alumno = checkNotNull(datos.resolverAlumno(caderno.filas))
                 if (SesionLocal.cargar() != sesion) return Result.success()
-                enviarUnha(api, almacen, ficheiro, datos, jpeg, columna, alumno)
+                if (avaliacion == null) {
+                    enviarUnha(api, almacen, ficheiro, datos, jpeg, columna, alumno)
+                } else {
+                    val modelo = avaliacion.rubrica
+                    check(caderno.columnas.single { it.id == columna }.rubrica == modelo)
+                    val valor = checkNotNull(modelo.nota(avaliacion.estrelas))
+                    val resposta = try {
+                        api.gardarNota(com.notazas.mobil.datos.modelos.NotaUpdateIn(
+                            columna, alumno, valor, estrelas = avaliacion.estrelas,
+                            avaliada_en = avaliacion.instante
+                        ))
+                    } catch (e: HttpException) {
+                        if (e.code() != 409) throw e
+                        almacen.marcarConflito(ficheiro, avaliacion)
+                        continue
+                    }
+                    check(resposta.estrelas == avaliacion.estrelas)
+                    almacen.confirmarNota(ficheiro, avaliacion)
+                }
                 if (!ficheiro.exists()) EstadoEnvios.rexistrar(applicationContext, sesion.contaFotos, "Fotos")
             } catch (e: CancellationException) {
                 throw e
@@ -164,7 +184,7 @@ class EnvioFotos(contexto: Context, parametros: WorkerParameters) : CoroutineWor
                 revisar = true
             }
         }
-        if (revisar || almacen.pendentes().any { almacen.precisaRevision(it) })
+        if (revisar || (almacen.pendentes() + almacen.avaliacions()).any { almacen.precisaRevision(it) })
             EstadoEnvios.rexistrar(applicationContext, sesion.contaFotos, "Fotos", "Revisa os traballos pendentes de envío.")
         return if (revisar) reintentar() else Result.success()
     }

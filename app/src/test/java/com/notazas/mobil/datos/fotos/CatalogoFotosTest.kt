@@ -29,6 +29,27 @@ class CatalogoFotosTest {
     private val columna = ColumnaOut(123, 8, 9, "traballo", "Mapa")
     private val foto = DestinoFoto("conta", materia(), "T1", "Mapa", null, "mapa").metadatos("q1")
 
+    @Test fun soContaFotosGardadasUnhaVezPorAlumnoETraballo() {
+        val destino = DestinoFoto("conta", materia(), "T1", "Mapa", null, "mapa")
+        var feitos = emptySet<String>()
+        repeat(5) { assertEquals("q1", lerQr("q1", destino.alumnos)) }
+        feitos = feitos.conFotoGardada(destino, null)
+        feitos = feitos.conFotoGardada(destino, foto.copy(columnaUid = "outro"))
+        assertEquals(0, feitos.size)
+        repeat(3) { feitos = feitos.conFotoGardada(destino, foto) }
+        assertEquals(setOf("q1"), feitos)
+    }
+
+    @Test fun fotoCompartidaContaUnhaVezPorDestinatario() {
+        val grupo = materia().copy(alumnos = mapOf("q1" to "Ana Pérez", "q3" to "Lúa Seoane"))
+        val destino = DestinoFoto("conta", grupo, "T1", "Mapa", null, "mapa")
+        val iniciais = emptySet<String>().conFotoGardada(destino, foto)
+        val copia = destino.metadatos("q3")
+        assertEquals(1, iniciais.conFotoGardada(destino, copia.copy(qr = "q2")).size)
+        val compartidas = iniciais.conFotoGardada(destino, copia).conFotoGardada(destino, copia)
+        assertEquals(destino.alumnos.keys, compartidas)
+    }
+
     @Test fun exclueBaixasAlleosEDuplicados() {
         assertEquals(mapOf("q1" to "Ana Pérez"), materia().alumnos)
         assertNull(lerQr("q2", materia().alumnos))

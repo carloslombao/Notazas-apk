@@ -175,6 +175,9 @@ fun construirCadernoOffline(
             actitude_media = mediaActitude,
             xade = xadePor[clave],
             notas = notas,
+            estrelas = columnasSnap.mapNotNull { c ->
+                notasPor[clave to c.chave()]?.estrelas?.let { idColumnaOffline(c).toString() to it }
+            }.toMap(),
             recuperacions = recuperacions
         )
     }.ordenadosPorNome { it.nome_completo }
@@ -248,8 +251,9 @@ private fun CacheAsignacionEntrada.conTrimestre(trimestreNome: String, novo: Sna
  * polo nome) e queda gravada con `columna_uid`. */
 fun gardarNotaOffline(
     entrada: CacheAsignacionEntrada, trimestreNome: String, columna: SnapshotColumna,
-    alumnoNome: String, alumnoApelidos: String, valor: Double?, idEstable: Int? = null
+    alumnoNome: String, alumnoApelidos: String, valor: Double?, idEstable: Int? = null, estrelas: List<Int>? = null
 ): CacheAsignacionEntrada {
+    if (columna.rubrica != null) require(columna.rubrica.nota(estrelas.orEmpty()) == valor && valor != null)
     val trimestre = entrada.snapshot.trimestres[trimestreNome] ?: SnapshotTrimestre()
     val clave = entrada.snapshot.claveEdicion(idEstable, alumnoNome, alumnoApelidos)
     val existente = trimestre.notaDe(clave, columna)
@@ -261,10 +265,10 @@ fun gardarNotaOffline(
         // Borrar unha nota existente conserva a fila con valor null e data: se se
         // quitase a fila, a nota remota volvería a aparecer ao fusionar.
         existente != null -> existente.copy(
-            valor = valor, modificado_en = ahora, columna = columna.nome, columna_uid = columna.uid
+            valor = valor, estrelas = estrelas, modificado_en = ahora, columna = columna.nome, columna_uid = columna.uid
         )
         valor != null -> SnapshotNota(
-            alumno = clave, columna = columna.nome, columna_uid = columna.uid, valor = valor, modificado_en = ahora
+            alumno = clave, columna = columna.nome, columna_uid = columna.uid, valor = valor, estrelas = estrelas, modificado_en = ahora
         )
         else -> return entrada // nada que borrar e nada que gardar
     }

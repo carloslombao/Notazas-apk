@@ -67,7 +67,7 @@ internal fun catalogoSenBox(
 
 internal fun MateriaFotos.conTraballos(trimestre: String, columnas: List<ColumnaOut>): MateriaFotos {
     val reais = columnas.filter { it.tipo == "traballo" && it.asignacion_id == asignacion.id }
-    val copia = reais.map { SnapshotColumna(it.nome, it.tipo, it.data) }
+    val copia = reais.map { SnapshotColumna(it.nome, it.tipo, it.data, uid = it.uid, rubrica = it.rubrica) }
     return copy(
         traballos = traballos + (trimestre to copia),
         idsPorTrimestre = idsPorTrimestre + (trimestre to reais.map { it.id })
@@ -116,6 +116,14 @@ internal data class DestinoFoto(
 }
 
 @Serializable
+internal data class AvaliacionFoto(
+    val datos: DatosFoto,
+    val rubrica: com.notazas.mobil.datos.modelos.Rubrica,
+    val estrelas: List<Int>,
+    val instante: String
+)
+
+@Serializable
 internal data class DatosFoto(
     val asignacionId: Int,
     val ano: String,
@@ -159,6 +167,9 @@ internal data class DatosFoto(
     fun resolverColumna(materia: MateriaFotos, columnas: List<ColumnaOut>): Int? {
         if (!corresponde(materia) || materia.alumnos[qr] != alumno) return null
         val reais = columnas.filter { it.asignacion_id == materia.asignacion.id && it.tipo == "traballo" }
+        if (columnaUid != null && reais.any { it.uid != null }) {
+            return reais.singleOrNull { it.uid == columnaUid && (columnaId == null || it.id == columnaId) }?.id
+        }
         val actuais = materia.traballos[trimestre].orEmpty()
         if (columnaId != null) {
             val nomeActual = if (columnaUid == null) traballo else {
@@ -175,3 +186,8 @@ internal data class DatosFoto(
         return reais.singleOrNull { it.nome == columna.nome }?.id
     }
 }
+
+
+/** Un QR lido non é unha entrega. Só se invoca tras persistir a foto. */
+internal fun Set<String>.conFotoGardada(destino: DestinoFoto, foto: DatosFoto?): Set<String> =
+    if (foto != null && foto.doTraballo(destino) && foto.qr in destino.alumnos) this + foto.qr else this

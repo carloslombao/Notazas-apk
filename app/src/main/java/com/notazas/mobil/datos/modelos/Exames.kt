@@ -44,7 +44,9 @@ data class NotaUpdateIn(
     val es_recuperacion: Boolean = false,
     val nota_orixinal_id: Int? = null,
     val criterio_recuperacion: String? = null,
-    val columna_recuperacion_elixida_id: Int? = null
+    val columna_recuperacion_elixida_id: Int? = null,
+    val estrelas: List<Int>? = null,
+    val avaliada_en: String? = null
 )
 
 @Serializable
@@ -53,5 +55,6 @@ data class NotaOut(
     val columna_id: Int,
     val alumno_id: Int,
     val valor: Double? = null,
-    val es_recuperacion: Boolean = false
+    val es_recuperacion: Boolean = false,
+    val estrelas: List<Int>? = null
 )

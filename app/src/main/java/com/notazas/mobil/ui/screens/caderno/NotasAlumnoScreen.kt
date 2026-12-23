@@ -32,6 +32,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.notazas.mobil.ui.screens.probas.EstrelasRubrica
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -433,7 +435,35 @@ fun NotasAlumnoScreen(
                 (!senAvaliar || f.notas[ed.columnaId.toString()] == null) } == true
         }
 
-        TeclasNotaSheet(
+        val rubrica = materiaEd?.columnas?.firstOrNull { it.id == ed.columnaId }?.rubrica
+        if (rubrica != null) {
+            var valores by rememberSaveable(ed.alumnoId, ed.columnaId) {
+                mutableStateOf(filaEd?.estrelas?.get(ed.columnaId.toString()) ?: List(rubrica.items.size) { 0 })
+            }
+            val nota = rubrica.nota(valores)
+            val pechar = { edicion = null; viewModel.limparErroGardar() }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { if (!estado.gardando) pechar() },
+                title = { Text("${ed.titulo} · ${filaEd?.nome_completo.orEmpty()}") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        EstrelasRubrica(rubrica, valores) { if (!estado.gardando) valores = it }
+                        estado.erroGardar?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { pechar() }, enabled = !estado.gardando) { Text("Cancelar") }
+                },
+                confirmButton = {
+                    androidx.compose.material3.Button(enabled = !estado.gardando && nota != null, onClick = {
+                        viewModel.gardarNota(ed.asignacionId, ed.columnaId, ed.alumnoId, nota, estrelas = valores) {
+                            viewModel.marcarGardado(ed.asignacionId, ed.columnaId, ed.alumnoId)
+                            edicion = null
+                        }
+                    }) { Text("Gardar") }
+                }
+            )
+        } else TeclasNotaSheet(
             clave = Triple(ed.asignacionId, ed.alumnoId, ed.columnaId),
             titulo = ed.titulo,
             nomeAlumno = estado.alumnos.getOrNull(indice)?.nomeCompleto.orEmpty(),

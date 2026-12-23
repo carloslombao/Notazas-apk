@@ -31,7 +31,8 @@ data class SnapshotColumna(
     val palabras: List<String>? = null,
     val pct_listening: Double? = null,
     val pct_reading: Double? = null,
-    val pct_speaking: Double? = null
+    val pct_speaking: Double? = null,
+    val rubrica: com.notazas.mobil.datos.modelos.Rubrica? = null
 )
 
 @Serializable
@@ -55,7 +56,8 @@ data class SnapshotNota(
     val acertos_reading: List<String>? = null,
     val acertos_speaking: List<String>? = null,
     // v2: {destreza: {palabra: data do último cambio}} — marcada ou desmarcada.
-    val acertos_t: Map<String, Map<String, String>>? = null
+    val acertos_t: Map<String, Map<String, String>>? = null,
+    val estrelas: List<Int>? = null
 )
 
 @Serializable

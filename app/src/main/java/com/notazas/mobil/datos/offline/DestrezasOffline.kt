@@ -25,7 +25,7 @@ fun palabrasDeColumna(columna: SnapshotColumna): List<PalabraOffline> =
 /** Para reutilizar DestrezasScreen.kt sen cambios: constrúe o MESMO
  * tipo que usa o modo en liña a partir do snapshot. */
 fun SnapshotColumna.comoColumnaOut(asignacionId: Int): ColumnaOut = ColumnaOut(
-    id = idColumnaOffline(this),
+    id = idColumnaOffline(this), rubrica = rubrica, uid = uid,
     asignacion_id = asignacionId,
     trimestre_id = 0,
     tipo = tipo,
